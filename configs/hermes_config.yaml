@@ -20,6 +20,7 @@ providers:
     api: "http://127.0.0.1:11434/v1"
     transport: "chat_completions"
     models:
+      - "dgpl-cybersec-mini:latest"
       - "spark:latest"
       - "qwen3.5:4b"
       - "qwen3.5:2b"
@@ -50,6 +51,7 @@ custom_providers:
     base_url: "http://127.0.0.1:11434/v1"
     api_key: "ollama"
     models:
+      - "dgpl-cybersec-mini:latest"
       - "spark:latest"
       - "qwen3.5:4b"
       - "qwen3.5:2b"
