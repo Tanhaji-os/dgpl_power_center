@@ -107,25 +107,36 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 
 ---
 
-## 5. Power Management (AC vs Battery)
+## 5. 3-Tier Dynamic Power Management Architecture
 
-### AC Profile (`op power ac`)
-- AMD EPP: `performance` — full 4.5 GHz boost, all cores.
-- CPU Governor: `performance`.
-- CPU Boost: Enabled.
-- GPU TGP: 45W (max).
-- GPU Power Control: `on` (always active).
-- Audio `power_save`: `0` (zero pops/clicks).
+### Tier 1: ⚡ AC Full-Power Profile (`op power ac`)
+- **Trigger**: AC charger plugged in (`online=1`).
+- **AMD EPP**: `performance` — full 4.5 GHz boost on all 12 threads.
+- **CPU Governor**: `performance`.
+- **CPU Boost**: Enabled (`1`).
+- **NVIDIA GPU**: Full 45W TGP, `power/control=on` (maximum compute for model training, inference, and compilation).
+- **Audio**: `power_save=0` (zero pops/clicks on audio resume).
 
-### Battery Profile (`op power bat`)
-- AMD EPP: `balance_performance` — "Race-to-Sleep" dynamic 50ms burst at 4.5 GHz, then instant drop to 400 MHz C6 deep idle.
-- CPU Governor: `powersave` (CPPC handles dynamic frequency).
-- CPU Boost: Enabled (prevents "Not Responding" hangs on app launch).
-- GPU: D3cold (0W) when no LLM active; 30W cap when LLM running.
-- Audio `power_save`: `10` (10-second timeout, balanced tradeoff).
+### Tier 2: 🔋 Standard Battery Profile (>30% Battery) (`op power bat`)
+- **Trigger**: Discharging on battery with capacity $>30\%$.
+- **AMD EPP**: `balance_performance` — "Race-to-Sleep" dynamic 50ms burst at 4.5 GHz for instant app launches, then immediate drop to 400 MHz C6 deep idle.
+- **CPU Governor**: `powersave` (CPPC dynamic frequency scaling).
+- **CPU Boost**: Enabled (`1`) — prevents "Not Responding" UI freezes on app startup.
+- **NVIDIA GPU**: D3cold (0W) when no LLM active; capped to 30W if local LLM is running.
+- **Audio**: `power_save=10` (10-second timeout, balanced power-vs-pop tradeoff).
 
-### Automated Switching
-- Udev rule: `/etc/udev/rules.d/99-power-switch.rules` triggers profile switch on charger plug/unplug.
+### Tier 3: 🍃 Under 30% Super Power Saving Mode (`op power super`)
+- **Trigger**: Discharging on battery with capacity $\le 30\%$ (auto-triggered by `op-power-auto.timer` & udev).
+- **AMD EPP**: `power` — maximum energy-efficiency CPPC curve.
+- **CPU Boost**: **Disabled (`0`)** — caps CPU frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
+- **CPU Governor**: `powersave`.
+- **NVIDIA GPU**: **Strict D3cold (0W)**.
+- **Audio**: `power_save=1` (aggressive instant power-down of audio DAC).
+- **Interactive Fluidity**: Retained via `nice -5` on compositor and desktop apps (smooth 60 FPS without high clock energy consumption).
+
+### Automated Detection & Timers
+- **Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` triggers `power_tune.sh auto` on any AC plug/unplug event.
+- **Systemd Timer**: `op-power-auto.timer` evaluates battery health every 2 minutes and automatically transitions into Super Power Saving Mode the moment capacity crosses $\le 30\%$.
 
 ---
 

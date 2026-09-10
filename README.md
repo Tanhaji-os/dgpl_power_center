@@ -133,19 +133,25 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 
 ---
 
-## 🔋 Intelligent AC vs. Battery Power Management
+## 🔋 3-Tier Dynamic Power Management Architecture
 
-- **AC Power Profile (`op power ac`)**:
-  - Full CPU throughput with boost and `performance` EPP.
+- **Tier 1: ⚡ AC Full-Power Performance (`op power ac`)**:
+  - Full CPU throughput with boost and `performance` EPP on all 12 threads.
   - Maximum 45W NVIDIA RTX 2050 GPU TGP.
   - Audio `power_save=0` — zero pops/clicks on audio resume.
-  - Zero thermal or power bottlenecks for local model fine-tuning, inference, and heavy compilation.
-- **Battery Zero-Lag Profile (`op power bat`)**:
+  - Maximum compute for model training, inference, and heavy compilation.
+- **Tier 2: 🔋 Battery Balanced Profile (>30% Capacity) (`op power bat`)**:
   - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps instantly, then drops to 400 MHz idle C6 state.
   - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 suspends to 0W when no LLMs are running; AMD Radeon 660M iGPU (~1.5W) drives desktop.
-  - **SDDM Wayland Greeter**: Eliminates wasteful Xorg process that prevents GPU D3cold.
   - Audio `power_save=10` — 10-second timeout, balanced power-vs-pop tradeoff.
-  - **Automated Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` automatically applies the optimal profile whenever the charger is plugged or unplugged.
+- **Tier 3: 🍃 Under 30% Super Power Saving Mode (`op power super`)**:
+  - **AMD EPP (`amd_pstate_epp=power`)**: Maximum energy-efficiency CPPC curve.
+  - **CPU Boost Disabled (`boost=0`)**: Caps frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
+  - **Strict dGPU D3cold (0W)** & audio instant DAC sleep (`power_save=1`).
+  - **Desktop Fluidity Retained**: `nice -5` on compositor guarantees 60 FPS smooth browsing at ultra-low wattage.
+- **Automated Switching**:
+  - **Udev Rule (`/etc/udev/rules.d/99-power-switch.rules`)**: Automatically applies optimal profile on AC plug/unplug.
+  - **Systemd Timer (`op-power-auto.timer`)**: Evaluates battery capacity every 2 minutes and auto-engages Super Power Saving Mode when capacity drops $\le 30\%$.
 
 ---
 
@@ -165,9 +171,10 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 | `/etc/docker/daemon.json` | Docker log rotation (10MB max, 3 files) |
 | `/etc/sddm.conf.d/10-wayland.conf` | SDDM X11 greeter config (Wayland greeter unstable with NVIDIA) |
 | `/etc/udev/rules.d/50-usb-input-no-autosuspend.rules` | Zero-latency USB HID mouse/keyboard power autosuspend immunity |
+| `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery/Super power profile switching on charger events |
+| `/etc/systemd/system/op-power-auto.timer` | 2-minute periodic battery monitor (auto-triggers Super Eco Mode at $\le 30\%$) |
 | `/etc/modprobe.d/audio_no_powersave.conf` | HDA audio pop/click prevention |
 | `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` | WirePlumber node suspend tuning |
-| `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery power profile switching |
 
 ---
 
