@@ -45,6 +45,9 @@ docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:
     echo madvise > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || true
     echo defer+madvise > /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null || true
 
+    # Disable zswap (conflicts with ZRAM, wastes ~1.4GB RAM in double-compression)
+    echo 0 > /sys/module/zswap/parameters/enabled 2>/dev/null || true
+
     # 2. Priority Scheduling (High-Priority Desktop UI vs Low-Priority Background LLMs)
     HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
     for app in "${HIGH_PRIO_APPS[@]}"; do
