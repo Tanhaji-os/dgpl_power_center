@@ -36,6 +36,7 @@ docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:
     sysctl -w vm.compaction_proactiveness=0 >/dev/null 2>&1 || true
     sysctl -w kernel.split_lock_mitigate=0 >/dev/null 2>&1 || true
     sysctl -w net.ipv4.tcp_fastopen=3 >/dev/null 2>&1 || true
+    sysctl -w net.ipv4.tcp_tw_reuse=1 >/dev/null 2>&1 || true
     sysctl -w net.core.netdev_max_backlog=16384 >/dev/null 2>&1 || true
     sysctl -w fs.inotify.max_user_watches=524288 >/dev/null 2>&1 || true
     sysctl -w fs.inotify.max_user_instances=1024 >/dev/null 2>&1 || true
