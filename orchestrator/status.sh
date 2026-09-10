@@ -17,7 +17,7 @@ bash "${SCRIPT_DIR}/power_tune.sh" status
 echo ""
 echo -e "${CYAN}${BOLD}=== GPU VRAM Allocation (NVIDIA RTX 2050) ===${NC}"
 if command -v nvidia-smi >/dev/null 2>&1; then
-    nvidia-smi --query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw --format=table 2>/dev/null || nvidia-smi
+    nvidia-smi
 fi
 
 echo ""
