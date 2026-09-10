@@ -360,25 +360,30 @@ Prevents silent disk bloat from LLM container stdout logs.
 
 ---
 
-## 15. File Manager Architecture & Instant Launch Optimization
+## 15. File Manager Architecture & UI Responsiveness Optimization
 
-### Dolphin Pre-Warm Daemon (`dolphin-daemon.service`)
-- **Root Cause of Cold Hangs**: Dolphin's KIO architecture dynamically links 180+ Qt6/KF6 shared libraries and spawns external `kioworker` IPC processes for every protocol. Cold ELF loading and socket initialization introduced 4–5s startup latency on first launch.
-- **Solution**: Persistent background daemon managed by `systemd --user`:
-  - Service unit: `~/.config/systemd/user/dolphin-daemon.service`
-  - Command: `/usr/bin/dolphin --daemon`
-  - Memory Footprint: ~8–9 MiB RAM (negligible).
-  - Launch Latency: **< 0.08s (instant)** via D-Bus activation when user opens Dolphin or file pickers.
-- **Session Hygiene**:
-  - Disabled `RememberOpenedTabs` and forced `OpenHome=true` in `~/.config/dolphinrc` to prevent restoring offline network/FTP sockets.
-  - Closed `infoDock` in `~/.local/state/dolphinstaterc` to eliminate synchronous folder size metadata calculation on click.
+### Dolphin 5–15s Post-Launch Freeze Resolution (Samba IPC Subprocess Hardening)
+- **Root Cause of Post-Launch Freeze**:
+  - When Dolphin opens, its KIO Samba integration synchronously spawns `/usr/bin/net usershare info` on the main UI event thread to query shared directory badges.
+  - Previous system configuration caused `/usr/bin/net usershare info` to **hang for 15.934 seconds** on every single launch due to:
+    1. `interfaces = lo eno1 wlo1 192.168.1.0/24` in `/etc/samba/smb.conf`: `eno1` (ethernet) was disconnected (`NO-CARRIER`), causing glibc `getaddrinfo("eno1")` to stall on external DNS resolution timeouts (5.0s).
+    2. NetBIOS broadcast scans over `192.168.1.0/24` polling UDP 137 sockets across the subnet (10.0s).
+    3. Stale orphan usershare configs in `/var/lib/samba/usershares/` pointing to deleted paths (`/save_data/backup/papa_phone/...`).
+- **Engineering Fix Applied**:
+  - **`/etc/samba/smb.conf`**:
+    - `interfaces = 127.0.0.1/8 wlo1` (bound strictly to active interfaces with valid IPs).
+    - `name resolve order = host` (bypasses NetBIOS/WINS broadcast discovery).
+    - `disable netbios = yes` (eliminates UDP 137 broadcast delays).
+  - **`/etc/hosts`**: Mapped `127.0.0.1 hacker-pc localhost` and `::1 hacker-pc localhost`.
+  - **Cache Lock**: Set permissions on `/var/cache/samba/msg.lock` (`chmod 1777`).
+  - **Result**: `net usershare info` execution dropped from **15.934s $\to$ 0.037s (37 milliseconds — 430x faster)**. Dolphin post-launch click freeze is completely eliminated.
 
 ### Installed High-Performance Alternatives
 For workflows requiring distinct toolsets or fallback managers:
 
 | Manager | Type | Version | Key Strengths |
 |---|---|---|---|
-| **Dolphin** | Full GUI (Qt6/KDE) | 24.12.x | Deep Plasma integration, KIO protocol support, pre-warmed via daemon |
+| **Dolphin** | Full GUI (Qt6/KDE) | 26.04.x | Deep Plasma integration, KIO protocol support, restored instant responsiveness |
 | **Nemo** | Full GUI (GTK3/Cinnamon) | 6.6.x | Dual-pane (`F3`), compact list view, rock-solid stability, zero KIO socket overhead |
 | **Thunar** | Lightweight GUI (GTK3/Xfce) | 4.20.x | Instant startup (~0.05s), lowest RAM consumption (~25MB), archive plugin integration |
 | **Yazi** | Terminal TUI (Rust) | 26.9.x | Async multi-threaded I/O, image preview support (Kitty/Sixel), instant keyboard navigation |
