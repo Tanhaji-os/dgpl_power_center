@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 🔋 POWER_TUNE.SH — Dynamic AC vs Battery Power & Latency Optimizer
+# 🔋 POWER_TUNE.SH — Dynamic AC vs Battery Power & Latency Optimizer (v1.2)
 # ==============================================================================
 # Tuned for AMD Ryzen 5 7535HS (Zen 3+ CPPC) + NVIDIA RTX 2050 Mobile
 # Delivers full 45W compute on AC, and zero-freeze "Race-to-Sleep" on Battery.
 # ==============================================================================
 
 set -euo pipefail
+
+# Elevate to root via sudo exec if not already running as root
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    exec sudo bash "$0" "$@"
+fi
 
 # ANSI Color Codes
 BOLD='\033[1m'
@@ -35,33 +40,26 @@ apply_ac_profile() {
     echo -e "${BOLD}${CYAN}⚡ APPLYING AC FULL-POWER PERFORMANCE PROFILE (Plugged In)${NC}"
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
 
-    docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:bookworm-slim chroot /host bash -c '
-        # 1. AMD P-State EPP Performance
-        for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
-            if [[ -f "$epp" ]]; then
-                echo performance > "$epp" 2>/dev/null || true
-            fi
-        done
+    # 1. AMD P-State EPP Performance
+    for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+        [[ -f "$epp" ]] && echo performance > "$epp" 2>/dev/null || true
+    done
 
-        # 2. CPU Boost Enabled
-        if [[ -f /sys/devices/system/cpu/cpufreq/boost ]]; then
-            echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
-        fi
+    # 2. CPU Boost Enabled
+    [[ -f /sys/devices/system/cpu/cpufreq/boost ]] && echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
 
-        # 3. CPU Governor
-        for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-            if [[ -f "$gov" ]]; then
-                echo performance > "$gov" 2>/dev/null || echo powersave > "$gov" 2>/dev/null || true
-            fi
-        done
+    # 3. CPU Governor
+    for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        [[ -f "$gov" ]] && echo performance > "$gov" 2>/dev/null || echo powersave > "$gov" 2>/dev/null || true
+    done
 
-        # 4. GPU Power Limit to Max (45W)
-        nvidia-smi -pl 45 >/dev/null 2>&1 || true
-        echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+    # 4. GPU Power Limit to Max (45W)
+    nvidia-smi -pl 45 >/dev/null 2>&1 || true
+    echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
 
-        # 5. Audio: Zero pops/clicks on AC (keep codec always-on)
-        echo 0 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
-    '
+    # 5. Audio: Zero pops/clicks on AC (keep codec always-on)
+    echo 0 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+
     echo -e "${GREEN}✅ AC Profile Active: AMD EPP=performance, Boost=1, GPU TGP=45W, Audio power_save=0.${NC}"
 }
 
@@ -70,49 +68,41 @@ apply_battery_profile() {
     echo -e "${BOLD}${YELLOW}🔋 APPLYING BATTERY ZERO-LAG EFFICIENCY PROFILE (Portable Mode)${NC}"
     echo -e "${BOLD}${YELLOW}===================================================================${NC}"
 
-    docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:bookworm-slim chroot /host bash -c '
-        # 1. AMD P-State EPP Race-to-Sleep (balance_performance enables fast 50ms burst + deep idle C-states)
-        for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
-            if [[ -f "$epp" ]]; then
-                echo balance_performance > "$epp" 2>/dev/null || true
-            fi
+    # 1. AMD P-State EPP Race-to-Sleep (balance_performance enables fast 50ms burst + deep idle C-states)
+    for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+        [[ -f "$epp" ]] && echo balance_performance > "$epp" 2>/dev/null || true
+    done
+
+    # 2. CPU Boost Dynamic Enabled (Prevents "Not Responding" UI hangs)
+    [[ -f /sys/devices/system/cpu/cpufreq/boost ]] && echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
+
+    # 3. CPU Governor to Powersave (With amd-pstate-epp, powersave handles dynamic frequency scaling)
+    for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        [[ -f "$gov" ]] && echo powersave > "$gov" 2>/dev/null || true
+    done
+
+    # 4. Intelligent GPU Management on Battery
+    if docker ps --format "{{.Names}}" 2>/dev/null | grep -E -q "spark-cuda-server|ollama"; then
+        # LLM active: Cap GPU to 30W for battery endurance
+        nvidia-smi -pl 30 >/dev/null 2>&1 || true
+        echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+    else
+        # No LLM running: Put dGPU into D3cold (0W)
+        echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+    fi
+
+    # 5. Audio: 10-second timeout on battery
+    echo 10 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+
+    # 6. Priority Scheduling for Interactive UI
+    HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "chrome" "google-chrome" "chromium" "firefox" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
+    for app in "${HIGH_PRIO_APPS[@]}"; do
+        for pid in $(pgrep -f "$app" 2>/dev/null || true); do
+            renice -n -5 -p "$pid" >/dev/null 2>&1 || true
+            ionice -c 2 -n 0 -p "$pid" >/dev/null 2>&1 || true
         done
+    done
 
-        # 2. CPU Boost Dynamic Enabled (Prevents "Not Responding" UI hangs)
-        if [[ -f /sys/devices/system/cpu/cpufreq/boost ]]; then
-            echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
-        fi
-
-        # 3. CPU Governor to Powersave (With amd-pstate-epp, powersave handles dynamic frequency scaling)
-        for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-            if [[ -f "$gov" ]]; then
-                echo powersave > "$gov" 2>/dev/null || true
-            fi
-        done
-
-        # 4. Intelligent GPU Management on Battery
-        # Check if LLMs are actively running
-        if docker ps --format "{{.Names}}" 2>/dev/null | grep -E -q "spark-cuda-server|ollama"; then
-            # LLM is active: Cap GPU to 30W to extend battery life while keeping 30+ tok/s
-            nvidia-smi -pl 30 >/dev/null 2>&1 || true
-            echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
-        else
-            # No LLM running: Put dGPU into D3cold (0 Watts) and let Radeon 660M iGPU drive desktop
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
-        fi
-
-        # 5. Audio: 10-second timeout on battery (balanced power-vs-pop tradeoff)
-        echo 10 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
-
-        # 6. Lock high scheduling priority for interactive apps so UI is NEVER preempted
-        HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
-        for app in "${HIGH_PRIO_APPS[@]}"; do
-            for pid in $(pgrep -f "$app" 2>/dev/null || true); do
-                renice -n -5 -p "$pid" >/dev/null 2>&1 || true
-                ionice -c 2 -n 0 -p "$pid" >/dev/null 2>&1 || true
-            done
-        done
-    '
     echo -e "${GREEN}✅ Battery Profile Active: AMD EPP=balance_performance (Race-to-Sleep), Zero UI Lag, dGPU Runtime PM, Audio power_save=10.${NC}"
 }
 
