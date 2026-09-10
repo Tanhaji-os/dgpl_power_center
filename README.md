@@ -153,11 +153,15 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 
 | File | Purpose |
 |---|---|
-| `~/.config/brave-flags.conf` | VA-API hardware accel + Wayland flags for Brave |
-| `~/.config/electron-flags.conf` | Native Wayland rendering for all Electron apps |
+| `~/.config/brave-flags.conf` | VA-API hardware accel + RAM optimization for Brave |
+| `~/.config/chrome-flags.conf` | VA-API hardware accel + RAM optimization for Google Chrome |
+| `~/.config/chromium-flags.conf` | VA-API hardware accel + RAM optimization for Chromium |
+| `~/.config/electron-flags.conf` | Native Wayland rendering + low-RAM flags for Electron apps |
+| `~/.config/environment.d/10-memory.conf` | System-wide GLIBC heap compaction (`ARENA_MAX=2`, instant RAM trim) |
+| `~/.mozilla/firefox/*/user.js` | Firefox in-RAM cache cap (64MB) + aggressive tab unloader |
 | `~/.config/fontconfig/fonts.conf` | Subpixel RGB typography rendering |
 | `/etc/docker/daemon.json` | Docker log rotation (10MB max, 3 files) |
-| `/etc/sddm.conf.d/10-wayland.conf` | SDDM Wayland greeter (eliminates Xorg GPU hold) |
+| `/etc/sddm.conf.d/10-wayland.conf` | SDDM X11 greeter config (Wayland greeter unstable with NVIDIA) |
 | `/etc/modprobe.d/audio_no_powersave.conf` | HDA audio pop/click prevention |
 | `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` | WirePlumber node suspend tuning |
 | `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery power profile switching |

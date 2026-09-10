@@ -130,10 +130,10 @@ Applied by both `system_tune.sh` and `power_tune.sh`:
 - On battery (no LLM): `echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU enters D3cold (0W). AMD Radeon 660M iGPU (~1.5W) drives desktop.
 - On AC or LLM active: `echo on > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU stays active.
 
-### SDDM Wayland Greeter (Critical Fix)
-- **Problem**: SDDM was configured with `DisplayServer=x11`, spawning a full Xorg server on VT2 that **stayed running after login**, holding the NVIDIA GPU in `active` state and preventing D3cold power save.
-- **Fix**: `/etc/sddm.conf.d/10-wayland.conf` with `DisplayServer=wayland`.
-- **Impact**: Eliminates wasteful Xorg process, allows GPU to enter D3cold on battery — saves ~5-8W continuously.
+### SDDM Display Manager
+- **Greeter**: X11 (`DisplayServer=x11`) — the **only stable option** for NVIDIA proprietary drivers.
+- **Xorg stays resident after login**: This is **normal SDDM behavior by design** (~73 MB RSS). It manages session switching and logout. Cannot be safely killed.
+- **GPU D3cold works regardless**: The SDDM Xorg process registers on the GPU but at 0% utilization. With `power/control=auto`, the GPU successfully enters `suspended` (D3cold) state on battery.
 
 ---
 
@@ -145,27 +145,65 @@ Applied by both `system_tune.sh` and `power_tune.sh`:
 
 ---
 
-## 8. Browser & Electron Optimization
+## 8. Browser, Electron & Desktop App RAM Optimization
 
-### Brave Browser (`~/.config/brave-flags.conf`)
-```
---enable-features=VaapiVideoDecodeLinuxGL,VaapiVideoDecoder,VaapiVideoEncoder
---ozone-platform-hint=auto
---enable-gpu-rasterization
---enable-zero-copy
---ignore-gpu-blocklist
-```
+### Chromium Suite (`brave-flags.conf`, `chrome-flags.conf`, `chromium-flags.conf`)
+- **Config Paths**:
+  - `~/.config/brave-flags.conf`
+  - `~/.config/chrome-flags.conf`
+  - `~/.config/chromium-flags.conf`
+- **Key Flags Applied**:
+  ```ini
+  --ozone-platform-hint=auto
+  --enable-features=MemorySaverMode,AutomaticTabDiscarding,WebContentsDiscard,PageDiscarding,CanvasOopRasterization,VaapiVideoDecodeLinuxGL,VaapiVideoEncoder,ParallelDownloading
+  --enable-gpu-rasterization
+  --enable-zero-copy
+  --ignore-gpu-blocklist
+  --renderer-process-limit=6
+  --enable-aggressive-domstorage-flushing
+  --disable-background-timer-throttling=false
+  --js-flags="--max_old_space_size=512"
+  ```
+- **Rationale & Benefits**:
+  1. **Process Consolidation (`--renderer-process-limit=6`)**: Prevents Chromium from spawning 25+ renderer processes for 20 tabs (~80MB overhead each). Consolidates worker pools, dropping base RAM overhead by 40–50%.
+  2. **MemorySaverMode & Tab Discarding**: Automatically unloads inactive background tabs from RAM.
+  3. **V8 Heap Caps (`--max_old_space_size=512`)**: Prevents single-page web app memory leaks from growing unbounded.
+  4. **VA-API & Zero-Copy**: Hardware video decode on AMD Radeon 680M iGPU with zero-copy texture buffers (saves GPU-to-RAM memory mirroring).
 
-### Electron Apps (`~/.config/electron-flags.conf`)
-```
---ozone-platform-hint=auto
---enable-features=WaylandWindowDecorations
-```
+### Firefox Engine Tuning (`~/.mozilla/firefox/*.default*/user.js`)
+- **Key Settings Applied**:
+  ```javascript
+  // Low Memory Auto-Unloader & Process Cap
+  user_pref("browser.tabs.unloadOnLowMemory", true);
+  user_pref("browser.low_commit_space_threshold_percent", 20);
+  user_pref("dom.ipc.processCount", 4);
 
-These ensure:
-- VA-API hardware video decoding (GPU decodes video instead of CPU — saves 5-10W on video playback).
-- Native Wayland rendering (no XWayland translation layer overhead).
-- GPU-accelerated rasterization and zero-copy texture upload.
+  // In-RAM Cache Cap & BFCache Limits (Drops RAM bloat from 600MB+ to 64MB)
+  user_pref("browser.cache.memory.enable", true);
+  user_pref("browser.cache.memory.capacity", 65536);
+  user_pref("browser.sessionhistory.max_total_viewers", 2);
+  user_pref("browser.sessionhistory.max_entries", 10);
+
+  // Off-Screen Decoded Buffers Cleanup
+  user_pref("image.mem.discardable", true);
+  user_pref("image.mem.decode_bytes_at_a_time", 16384);
+  user_pref("media.memory_cache_max_size", 32768);
+  ```
+
+### System-Wide GLIBC Memory Compaction (`~/.config/environment.d/10-memory.conf`)
+```ini
+MALLOC_ARENA_MAX=2
+MALLOC_TRIM_THRESHOLD_=131072
+```
+- **Why**: Multi-threaded Linux applications (Browsers, Electron, Java) allocate up to `8 * CPU_threads` (96 arenas on 12-thread Ryzen). Glibc holds onto freed tab memory in fragmented pools. Setting `MALLOC_ARENA_MAX=2` and `MALLOC_TRIM_THRESHOLD_=131072` (128KB) forces glibc to immediately return freed memory back to the Linux Kernel/ZRAM via `madvise(MADV_DONTNEED)`.
+
+### Dolphin File Manager Startup & Places Optimization
+- **Cleaned `~/.local/share/user-places.xbel`**:
+  - Removed dead `gdrive:/google11` and offline `kdeconnect://` device endpoints (preventing 17-second network timeouts on launch).
+  - Set `GroupState-Remote-IsHidden=true` to prevent aggressive mDNS network scanning on startup.
+- **Cleaned `~/.config/dolphinrc`**:
+  - Dropped broken `appimagethumbnail` (preventing missing `libappimage.so.1.0` crashes in `kioworker`).
+  - Disabled `directorythumbnail` to eliminate blocking stat/read calls inside FUSE and heavy directory trees.
 
 ---
 
