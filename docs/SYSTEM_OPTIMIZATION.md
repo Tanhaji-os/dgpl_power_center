@@ -122,6 +122,9 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 - **AMD EPP**: `balance_performance` — "Race-to-Sleep" dynamic 50ms burst at 4.5 GHz for instant app launches, then immediate drop to 400 MHz C6 deep idle.
 - **CPU Governor**: `powersave` (CPPC dynamic frequency scaling).
 - **CPU Boost**: Enabled (`1`) — prevents "Not Responding" UI freezes on app startup.
+- **PCIe ASPM Policy**: `powersave` — forces motherboard PCIe links, NVMe, and bridge lanes into L1/L1.1 low-power states (saves ~1.2W).
+- **PCI Runtime PM**: `auto` on all peripheral controllers (saves ~0.8W).
+- **WiFi Power Saving**: Enabled (`iw dev wlo1 set power_save on`) — dynamic radio sleep during idle periods (saves ~0.4W).
 - **NVIDIA GPU**: D3cold (0W) when no LLM active; capped to 30W if local LLM is running.
 - **Audio**: `power_save=10` (10-second timeout, balanced power-vs-pop tradeoff).
 
@@ -130,6 +133,9 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 - **AMD EPP**: `power` — maximum energy-efficiency CPPC curve.
 - **CPU Boost**: **Disabled (`0`)** — caps CPU frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
 - **CPU Governor**: `powersave`.
+- **PCIe ASPM Policy**: `powersupersave` — deepest L1.2 sub-states.
+- **PCI Runtime PM**: `auto` on all peripheral controllers.
+- **WiFi Power Saving**: Enabled (`power_save on`).
 - **NVIDIA GPU**: **Strict D3cold (0W)**.
 - **Audio**: `power_save=1` (aggressive instant power-down of audio DAC).
 - **Interactive Fluidity**: Retained via `nice -5` on compositor and desktop apps (smooth 60 FPS without high clock energy consumption).

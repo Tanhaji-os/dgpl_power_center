@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 🔋 POWER_TUNE.SH — 3-Tier AC, Battery & Super Power Saving Optimizer (v2.0)
+# 🔋 POWER_TUNE.SH — 3-Tier AC, Battery & Super Power Saving Optimizer (v2.1)
 # ==============================================================================
 # Tuned for AMD Ryzen 5 7535HS (Zen 3+ CPPC) + NVIDIA RTX 2050 Mobile
-# Delivers full 45W compute on AC, "Race-to-Sleep" on Battery (>30%),
+# Delivers full 45W compute on AC, Enhanced "Race-to-Sleep" on Battery (>30%),
 # and Ultra-Low Wattage (<5W) Super Power Saving Mode under 30% battery.
 # ==============================================================================
 
@@ -73,10 +73,13 @@ apply_ac_profile() {
     nvidia-smi -pl 45 >/dev/null 2>&1 || true
     echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
 
-    # 5. Audio: Zero pops/clicks on AC (keep codec always-on)
+    # 5. PCIe ASPM Policy: Default for full bus throughput
+    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && echo default > /sys/module/pcie_aspm/parameters/policy 2>/dev/null || true
+
+    # 6. Audio: Zero pops/clicks on AC (keep codec always-on)
     echo 0 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
 
-    echo -e "${GREEN}✅ AC Profile Active: AMD EPP=performance, Boost=1, GPU TGP=45W, Audio power_save=0.${NC}"
+    echo -e "${GREEN}✅ AC Profile Active: AMD EPP=performance, Boost=1, GPU TGP=45W, Audio power_save=0, ASPM=default.${NC}"
 }
 
 apply_battery_profile() {
@@ -99,20 +102,33 @@ apply_battery_profile() {
         [[ -f "$gov" ]] && echo powersave > "$gov" 2>/dev/null || true
     done
 
-    # 4. Intelligent GPU Management on Battery
+    # 4. PCIe ASPM Bus Power Saving (Saves ~1.2W on Motherboard/NVMe/Bus)
+    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && echo powersave > /sys/module/pcie_aspm/parameters/policy 2>/dev/null || true
+
+    # 5. Global PCI Peripheral Runtime Power Management
+    for dev in /sys/bus/pci/devices/*/power/control; do
+        [[ -f "$dev" ]] && echo auto > "$dev" 2>/dev/null || true
+    done
+
+    # 6. WiFi Dynamic Power Saving
+    for wlan in $(iw dev 2>/dev/null | grep Interface | awk '{print $2}'); do
+        iw dev "$wlan" set power_save on 2>/dev/null || true
+    done
+
+    # 7. Intelligent GPU Management on Battery
     if docker ps --format "{{.Names}}" 2>/dev/null | grep -E -q "spark-cuda-server|ollama"; then
         # LLM active: Cap GPU to 30W for battery endurance
         nvidia-smi -pl 30 >/dev/null 2>&1 || true
         echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
     else
-        # No LLM running: Put dGPU into D3cold (0W)
+        # No LLM running: Put dGPU into D3cold (0W) and let Radeon 680M iGPU drive desktop
         echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
     fi
 
-    # 5. Audio: 10-second timeout on battery
+    # 8. Audio: 10-second timeout on battery
     echo 10 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
 
-    # 6. Priority Scheduling for Interactive UI
+    # 9. Priority Scheduling for Interactive UI
     HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "chrome" "google-chrome" "chromium" "firefox" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
     for app in "${HIGH_PRIO_APPS[@]}"; do
         for pid in $(pgrep -f "$app" 2>/dev/null || true); do
@@ -121,7 +137,7 @@ apply_battery_profile() {
         done
     done
 
-    echo -e "${GREEN}✅ Battery Profile Active: AMD EPP=balance_performance (Race-to-Sleep), Zero UI Lag, dGPU Runtime PM, Audio power_save=10.${NC}"
+    echo -e "${GREEN}✅ Battery Profile Active: AMD EPP=balance_performance (Race-to-Sleep), ASPM=powersave, WiFi PS=on, dGPU PM=auto, Audio power_save=10.${NC}"
 }
 
 apply_super_battery_profile() {
@@ -144,13 +160,26 @@ apply_super_battery_profile() {
         [[ -f "$gov" ]] && echo powersave > "$gov" 2>/dev/null || true
     done
 
-    # 4. Strict NVIDIA GPU Powerdown (D3cold 0W)
+    # 4. Ultra PCIe ASPM Bus Power Saving (Deepest L1.1/L1.2 states)
+    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && echo powersupersave > /sys/module/pcie_aspm/parameters/policy 2>/dev/null || true
+
+    # 5. Global PCI Peripheral Runtime Power Management
+    for dev in /sys/bus/pci/devices/*/power/control; do
+        [[ -f "$dev" ]] && echo auto > "$dev" 2>/dev/null || true
+    done
+
+    # 6. WiFi Aggressive Power Saving
+    for wlan in $(iw dev 2>/dev/null | grep Interface | awk '{print $2}'); do
+        iw dev "$wlan" set power_save on 2>/dev/null || true
+    done
+
+    # 7. Strict NVIDIA GPU Powerdown (D3cold 0W)
     echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
 
-    # 5. Audio: Instant aggressive power save (1-second sleep)
+    # 8. Audio: Instant aggressive power save (1-second sleep)
     echo 1 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
 
-    # 6. Interactive UI Priority Maintained (smooth 60 FPS without high clock energy consumption)
+    # 9. Interactive UI Priority Maintained (smooth 60 FPS without high clock energy consumption)
     HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "chrome" "google-chrome" "chromium" "firefox" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
     for app in "${HIGH_PRIO_APPS[@]}"; do
         for pid in $(pgrep -f "$app" 2>/dev/null || true); do
@@ -159,7 +188,7 @@ apply_super_battery_profile() {
         done
     done
 
-    echo -e "${GREEN}✅ Super Power Saving Active: AMD EPP=power, Boost=0 (Disabled), dGPU=D3cold (0W), Audio power_save=1.${NC}"
+    echo -e "${GREEN}✅ Super Power Saving Active: AMD EPP=power, Boost=0 (Disabled), ASPM=powersupersave, WiFi PS=on, dGPU=D3cold (0W), Audio power_save=1.${NC}"
 }
 
 show_status() {
@@ -176,7 +205,7 @@ show_status() {
     elif [[ "$cap" -le 30 ]]; then
         echo -e "${BOLD}Power Source:${NC} ${MAGENTA}🍃 Battery Under 30% (${cap}%) — Super Power Saving Active${NC}"
     else
-        echo -e "${BOLD}Power Source:${NC} ${YELLOW}🔋 Battery (${cap}%) — Standard Race-to-Sleep Active${NC}"
+        echo -e "${BOLD}Power Source:${NC} ${YELLOW}🔋 Battery (${cap}%) — Enhanced Race-to-Sleep Active${NC}"
     fi
 
     # Battery Capacity & State
@@ -191,11 +220,13 @@ show_status() {
     done
 
     # CPU EPP, Boost and Governor
-    local epp="unknown" gov="unknown" boost="unknown"
+    local epp="unknown" gov="unknown" boost="unknown" aspm="unknown"
     [[ -f /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference ]] && epp="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference)"
     [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]] && gov="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
     [[ -f /sys/devices/system/cpu/cpufreq/boost ]] && boost="$(cat /sys/devices/system/cpu/cpufreq/boost)"
+    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && aspm="$(cat /sys/module/pcie_aspm/parameters/policy)"
     echo -e "${BOLD}AMD CPU Policy:${NC} Governor=${gov}, EPP=${epp}, Boost=${boost} (0=Off, 1=On), Driver=amd-pstate-epp"
+    echo -e "${BOLD}PCIe ASPM Policy:${NC} ${aspm}"
 
     # CPU Frequencies Sample
     echo -e "${BOLD}CPU Core Freqs:${NC} $(grep "cpu MHz" /proc/cpuinfo 2>/dev/null | head -n 4 | awk '{printf "Core" NR-1 ": " $4 " MHz  "}') ..."

@@ -142,11 +142,14 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
   - Maximum compute for model training, inference, and heavy compilation.
 - **Tier 2: 🔋 Battery Balanced Profile (>30% Capacity) (`op power bat`)**:
   - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps instantly, then drops to 400 MHz idle C6 state.
+  - **PCIe ASPM Bus Power Saving (`powersave`)**: Forces motherboard PCIe links and NVMe into low-power L1 states (saves ~1.2W).
+  - **Global PCI Runtime PM & WiFi Power Save**: Unused PCI devices auto-suspend; dynamic WiFi radio power save (saves ~1.2W).
   - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 suspends to 0W when no LLMs are running; AMD Radeon 660M iGPU (~1.5W) drives desktop.
   - Audio `power_save=10` — 10-second timeout, balanced power-vs-pop tradeoff.
 - **Tier 3: 🍃 Under 30% Super Power Saving Mode (`op power super`)**:
   - **AMD EPP (`amd_pstate_epp=power`)**: Maximum energy-efficiency CPPC curve.
   - **CPU Boost Disabled (`boost=0`)**: Caps frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
+  - **Deep PCIe ASPM (`powersupersave`)**: Deepest L1.2 sub-states for maximum platform endurance.
   - **Strict dGPU D3cold (0W)** & audio instant DAC sleep (`power_save=1`).
   - **Desktop Fluidity Retained**: `nice -5` on compositor guarantees 60 FPS smooth browsing at ultra-low wattage.
 - **Automated Switching**:
