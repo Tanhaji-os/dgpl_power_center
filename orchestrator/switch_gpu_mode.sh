@@ -79,10 +79,7 @@ case "$choice" in
     ;;
 
   6)
-    echo -e "${YELLOW}🛑 Stopping inference containers...${NC}"
-    docker rm -f spark-cuda-server 2>/dev/null || true
-    echo -e "${GREEN}✓ Inference engines stopped. GPU VRAM clean.${NC}"
-    nvidia-smi
+    bash "$(dirname "$0")/stop_all.sh"
     ;;
 
   *)

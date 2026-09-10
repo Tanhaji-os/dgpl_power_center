@@ -79,3 +79,11 @@ Open [http://127.0.0.1:9119](http://127.0.0.1:9119) in your browser.
 ```bash
 bash orchestrator/status.sh
 ```
+
+---
+
+## 🛑 Stop All Services
+```bash
+bash orchestrator/stop_all.sh
+```
+
