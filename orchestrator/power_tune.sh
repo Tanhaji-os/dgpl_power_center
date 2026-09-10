@@ -58,8 +58,11 @@ apply_ac_profile() {
         # 4. GPU Power Limit to Max (45W)
         nvidia-smi -pl 45 >/dev/null 2>&1 || true
         echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+
+        # 5. Audio: Zero pops/clicks on AC (keep codec always-on)
+        echo 0 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
     '
-    echo -e "${GREEN}✅ AC Profile Active: AMD EPP=performance, Boost=1, GPU TGP=45W.${NC}"
+    echo -e "${GREEN}✅ AC Profile Active: AMD EPP=performance, Boost=1, GPU TGP=45W, Audio power_save=0.${NC}"
 }
 
 apply_battery_profile() {
@@ -98,7 +101,10 @@ apply_battery_profile() {
             echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
         fi
 
-        # 5. Lock high scheduling priority for interactive apps so UI is NEVER preempted
+        # 5. Audio: 10-second timeout on battery (balanced power-vs-pop tradeoff)
+        echo 10 > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+
+        # 6. Lock high scheduling priority for interactive apps so UI is NEVER preempted
         HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
         for app in "${HIGH_PRIO_APPS[@]}"; do
             for pid in $(pgrep -f "$app" 2>/dev/null || true); do
@@ -107,7 +113,7 @@ apply_battery_profile() {
             done
         done
     '
-    echo -e "${GREEN}✅ Battery Profile Active: AMD EPP=balance_performance (Race-to-Sleep), Zero UI Lag, dGPU Runtime PM Optimized.${NC}"
+    echo -e "${GREEN}✅ Battery Profile Active: AMD EPP=balance_performance (Race-to-Sleep), Zero UI Lag, dGPU Runtime PM, Audio power_save=10.${NC}"
 }
 
 show_status() {
