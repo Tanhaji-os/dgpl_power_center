@@ -1,6 +1,6 @@
 # 🚀 op_llm_run: Optimal Local LLM & Autonomous Agent Stack
 
-An engineered, high-throughput local LLM execution engine and agent orchestration stack optimized for consumer GPUs (**NVIDIA RTX 2050 4GB VRAM**) with zero cloud dependencies.
+An engineered, high-throughput local LLM execution engine and agent orchestration stack optimized for consumer GPUs (**NVIDIA RTX 2050 4GB VRAM**) with zero cloud dependencies. Includes a full-stack **Mac-smooth workstation optimizer** for zero-lag desktop responsiveness on 8GB RAM.
 
 ---
 
@@ -13,6 +13,9 @@ An engineered, high-throughput local LLM execution engine and agent orchestratio
   - **`agents/hermes-agent`**: Multi-stage Debian latest container with Node 26 SPA Dashboard (`http://127.0.0.1:9119`) and full CLI REPL.
 - **Intelligent GPU Orchestrator**:
   - **`orchestrator/switch_gpu_mode.sh`**: Single-command VRAM mode switcher (Dedicated Spark, Dedicated Ollama, Hybrid Split VRAM).
+- **Mac-Smooth Workstation Optimizer**:
+  - **`orchestrator/system_tune.sh`**: Kernel sysctl, ZRAM, THP, zswap elimination, priority scheduling, and systemd-oomd anti-freeze.
+  - **`orchestrator/power_tune.sh`**: Dynamic AC/Battery power profile switching with GPU D3cold, audio pop fix, and Race-to-Sleep CPPC.
 - **Strict Resource Boundaries**:
   - Hard-capped host RAM at **1 GB max (`--memory="1g"`)** per container.
   - Pinned 8 CPU cores (`--cpuset-cpus="0-7"`).
@@ -25,6 +28,7 @@ An engineered, high-throughput local LLM execution engine and agent orchestratio
 ```
 op_llm_run/
 ├── README.md                      # Master documentation & quickstart
+├── op.sh                          # 👑 Unified CLI control tool (symlinked to /home/vikas/.local/bin/op)
 ├── .gitignore                     # Git ignore rules for models, weights, env
 ├── agents/
 │   └── hermes-agent/
@@ -37,7 +41,10 @@ op_llm_run/
 │   └── ollama/
 │       └── run_ollama_gpu.sh      # Ollama Fleet GPU runner (Port 11434)
 ├── orchestrator/
+│   ├── system_tune.sh             # Mac-smooth kernel/memory/priority optimizer
+│   ├── power_tune.sh              # Dynamic AC vs Battery power profile switcher
 │   ├── switch_gpu_mode.sh         # Interactive GPU mode & VRAM orchestrator
+│   ├── stop_all.sh                # Graceful container shutdown & VRAM reclaim
 │   └── status.sh                  # Live GPU & container telemetry
 ├── configs/
 │   ├── hermes_config.yaml         # Multi-provider Hermes configuration
@@ -46,6 +53,7 @@ op_llm_run/
 │   ├── benchmark_spark.py         # Automated inference benchmarking tool
 │   └── *.json                     # Verified benchmark results (Spark, Gemma 4, DGPL)
 └── docs/
+    ├── SYSTEM_OPTIMIZATION.md     # 🧠 Comprehensive workstation tuning reference (NEW)
     ├── ARCHITECTURE.md            # Hardware topology & memory layout
     ├── VRAM_MANAGEMENT_POSTMORTEM.md # 4GB VRAM allocation analysis & post-mortem
     ├── BENCHMARK_ANALYSIS.md      # Performance benchmarks on RTX 2050
@@ -103,15 +111,25 @@ op power status
 
 For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal, Dolphin file manager, 4K video) alongside background LLM inference:
 
-- **ZRAM 8.0 GiB (`ram * 1.0`) with `zstd`**: In-RAM compression eliminates slow NVMe disk swap page faults (`kswapd0` disk thrashing).
-- **Consolidated Sysctl (`/etc/sysctl.d/99-mac-smooth-performance.conf`)**:
-  - `vm.swappiness = 15` (Favors physical RAM for active GUI applications).
-  - `vm.vfs_cache_pressure = 50` (Retains directory & file tree metadata in RAM for instant Dolphin/IDE browsing).
-  - `vm.watermark_boost_factor = 0` (Eliminates memory allocation micro-stutters).
-  - `vm.page-cluster = 0` & `vm.compaction_proactiveness = 0` (Optimized for ZRAM compression).
+- **ZRAM 8.0 GiB (`ram * 1.0`) with `zstd`**: In-RAM compression eliminates slow NVMe disk swap page faults (`kswapd0` disk thrashing). zswap disabled to prevent double-compression memory waste.
+- **Consolidated Sysctl** (14 kernel parameters tuned):
+  - `vm.swappiness = 15` — favors physical RAM for active GUI applications.
+  - `vm.vfs_cache_pressure = 50` — retains directory & file tree metadata in RAM.
+  - `vm.watermark_boost_factor = 0` — eliminates memory allocation micro-stutters.
+  - `vm.page-cluster = 0` & `vm.compaction_proactiveness = 0` — optimized for ZRAM compression.
+  - `kernel.split_lock_mitigate = 0` — eliminates 100μs+ CPU stalls from Chromium/Electron.
+  - `net.ipv4.tcp_fastopen = 3` — saves 1 RTT on HTTPS connections.
+- **Filesystem**: ext4 `noatime` mount — eliminates unnecessary inode writes, extends SSD lifespan.
 - **CPU & I/O Priority Scheduling**:
-  - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `antigravity-ide`, `dolphin`, `konsole`) get high scheduling priority (`nice -n -5`, best-effort IO).
-  - Background LLMs and Docker containers run at low priority (`nice -n 10`, idle IO).
+  - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `dolphin`) → `nice -n -5`, best-effort IO.
+  - Background LLMs and Docker containers → `nice -n 10`, idle IO.
+- **irqbalance**: Distributes hardware interrupts across all 12 threads (prevents CPU 0 bottleneck).
+- **systemd-oomd**: Userspace anti-freeze watchdog.
+- **Font Rendering**: Subpixel RGB + hintslight for Mac-quality crisp text.
+- **Browser/Electron**: VA-API hardware video decoding + native Wayland rendering.
+- **Audio**: Dynamic `snd_hda_intel.power_save` per power profile (AC=0, Battery=10) + WirePlumber suspend tuning.
+
+> 📖 **Full details**: [`docs/SYSTEM_OPTIMIZATION.md`](docs/SYSTEM_OPTIMIZATION.md)
 
 ---
 
@@ -120,12 +138,29 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 - **AC Power Profile (`op power ac`)**:
   - Full CPU throughput with boost and `performance` EPP.
   - Maximum 45W NVIDIA RTX 2050 GPU TGP.
+  - Audio `power_save=0` — zero pops/clicks on audio resume.
   - Zero thermal or power bottlenecks for local model fine-tuning, inference, and heavy compilation.
 - **Battery Zero-Lag Profile (`op power bat`)**:
-  - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps like Dolphin and Brave instantly without freezes or "Not Responding" hangs, then immediately drops to 400 MHz idle C6 state to maximize battery endurance.
-  - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 automatically suspends into D3cold state (0 Watts) when no LLMs are running; the power-efficient AMD Radeon 660M iGPU (~1.5W) powers the desktop. When LLMs run on battery, GPU power is capped to 30W to extend battery life.
+  - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps instantly, then drops to 400 MHz idle C6 state.
+  - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 suspends to 0W when no LLMs are running; AMD Radeon 660M iGPU (~1.5W) drives desktop.
+  - **SDDM Wayland Greeter**: Eliminates wasteful Xorg process that prevents GPU D3cold.
+  - Audio `power_save=10` — 10-second timeout, balanced power-vs-pop tradeoff.
   - **Automated Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` automatically applies the optimal profile whenever the charger is plugged or unplugged.
 
+---
+
+## 🛡️ System Configuration Files
+
+| File | Purpose |
+|---|---|
+| `~/.config/brave-flags.conf` | VA-API hardware accel + Wayland flags for Brave |
+| `~/.config/electron-flags.conf` | Native Wayland rendering for all Electron apps |
+| `~/.config/fontconfig/fonts.conf` | Subpixel RGB typography rendering |
+| `/etc/docker/daemon.json` | Docker log rotation (10MB max, 3 files) |
+| `/etc/sddm.conf.d/10-wayland.conf` | SDDM Wayland greeter (eliminates Xorg GPU hold) |
+| `/etc/modprobe.d/audio_no_powersave.conf` | HDA audio pop/click prevention |
+| `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` | WirePlumber node suspend tuning |
+| `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery power profile switching |
 
 ---
 
@@ -145,6 +180,7 @@ bash orchestrator/switch_gpu_mode.sh
 ### 3. Live Status & Telemetry
 ```bash
 ./op.sh status
+./op.sh power status
 ```
 
 ### 4. Stop All Services
@@ -152,4 +188,15 @@ bash orchestrator/switch_gpu_mode.sh
 ./op.sh stop
 ```
 
+---
 
+## 📚 Documentation
+
+| Document | Description |
+|---|---|
+| [`docs/SYSTEM_OPTIMIZATION.md`](docs/SYSTEM_OPTIMIZATION.md) | 🧠 Comprehensive workstation tuning reference with research-validated rationale |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Hardware topology & memory layout |
+| [`docs/VRAM_MANAGEMENT_POSTMORTEM.md`](docs/VRAM_MANAGEMENT_POSTMORTEM.md) | 4GB VRAM allocation analysis & post-mortem |
+| [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md) | Performance benchmarks on RTX 2050 |
+| [`docs/REPRODUCTION_GUIDE.md`](docs/REPRODUCTION_GUIDE.md) | Zero-dependency reproduction runbook |
+| [`docs/PROVIDERS_AND_DASHBOARD.md`](docs/PROVIDERS_AND_DASHBOARD.md) | Multi-provider & Web UI guide |

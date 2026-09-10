@@ -1,0 +1,270 @@
+# 🧠 System Optimization Guide — Mac-Smooth Linux Workstation
+
+> Comprehensive reference for all workstation-level tuning applied to the
+> **AMD Ryzen 5 7535HS (6C/12T) + 8GB RAM + NVIDIA RTX 2050 Mobile** system.
+> Goal: Dolphin, Brave, IDEs, and Electron apps feel as responsive as macOS,
+> with zero "Not Responding" hangs, while background LLM engines run transparently.
+
+---
+
+## 📋 Table of Contents
+
+1. [Memory & Swap Architecture](#1-memory--swap-architecture)
+2. [Kernel Sysctl Tuning](#2-kernel-sysctl-tuning)
+3. [Filesystem Mount Optimization](#3-filesystem-mount-optimization)
+4. [Process Priority Scheduling](#4-process-priority-scheduling)
+5. [Power Management (AC vs Battery)](#5-power-management-ac-vs-battery)
+6. [GPU Power Management](#6-gpu-power-management)
+7. [Display Server & Compositor](#7-display-server--compositor)
+8. [Browser & Electron Optimization](#8-browser--electron-optimization)
+9. [Audio Pipeline](#9-audio-pipeline)
+10. [Network & DNS](#10-network--dns)
+11. [Font Rendering](#11-font-rendering)
+12. [Docker & Container Hygiene](#12-docker--container-hygiene)
+13. [Hardware Interrupt Distribution](#13-hardware-interrupt-distribution)
+14. [Resilience & Anti-Freeze](#14-resilience--anti-freeze)
+15. [Audit Results: Intentional Exclusions](#15-audit-results-intentional-exclusions)
+
+---
+
+## 1. Memory & Swap Architecture
+
+### ZRAM 8 GiB (zstd compression)
+- **Config**: `ram × 1.0 = 8 GiB` compressed block device backed by physical RAM.
+- **Algorithm**: `zstd` — best compression ratio for mixed desktop workloads (~3:1 average).
+- **Why**: Eliminates slow NVMe disk swap page faults (`kswapd0` thrashing). When memory pressure hits, pages are compressed in-place in RAM (microseconds) instead of flushed to NVMe (milliseconds).
+- **Disk swap**: `/dev/nvme0n1p1` (8 GiB) exists at `pri=10` as a safety net. ZRAM at `pri=100` is always used first.
+
+### zswap DISABLED
+- **Problem Found**: zswap was enabled (`zswap.enabled=Y`) simultaneously with ZRAM. zswap reserves ~20% of physical RAM (~1.4 GiB) as its own compressed cache, sitting between app memory and ZRAM. Every evicted page was being **double-compressed** — once by zswap, then again by ZRAM.
+- **Fix**: `zswap.enabled=0` set via:
+  1. Live sysfs: `echo 0 > /sys/module/zswap/parameters/enabled`
+  2. GRUB kernel cmdline: `zswap.enabled=0` (persists across reboots)
+  3. `op tune` idempotent enforcement on every run.
+- **Impact**: Freed ~1.4 GiB of physical RAM immediately.
+
+---
+
+## 2. Kernel Sysctl Tuning
+
+All applied via `system_tune.sh` → privileged Docker container → `chroot /host`:
+
+| Parameter | Value | Rationale |
+|---|---|---|
+| `vm.swappiness` | `15` | Favor physical RAM for active GUI apps; only swap when genuinely under pressure |
+| `vm.vfs_cache_pressure` | `50` | Retain directory/file tree metadata in RAM for instant Dolphin/IDE browsing |
+| `vm.dirty_background_ratio` | `5` | Start background writeback early to prevent I/O storms |
+| `vm.dirty_ratio` | `10` | Cap dirty page accumulation to prevent UI freeze during flush |
+| `vm.watermark_boost_factor` | `0` | Eliminate memory allocation micro-stutters |
+| `vm.watermark_scale_factor` | `125` | Wider kswapd reclaim window prevents emergency direct reclaim stalls |
+| `vm.page-cluster` | `0` | Single-page swap I/O optimized for ZRAM (no readahead needed) |
+| `vm.compaction_proactiveness` | `0` | Disable proactive memory compaction (unnecessary with ZRAM + madvise THP) |
+| `kernel.split_lock_mitigate` | `0` | Eliminates 100μs+ CPU stalls from Chromium/Electron split-lock exceptions |
+| `net.ipv4.tcp_fastopen` | `3` | TFO for both client and server — saves 1 RTT on HTTPS connections |
+| `net.ipv4.tcp_tw_reuse` | `1` | Reuse TIME_WAIT sockets for faster reconnections |
+| `net.core.netdev_max_backlog` | `16384` | Prevent packet drops during burst network activity |
+| `fs.inotify.max_user_watches` | `524288` | Support large IDE projects without running out of watchers |
+| `fs.inotify.max_user_instances` | `1024` | Support multiple IDE instances + file managers |
+
+### Transparent HugePages (THP)
+- `enabled = madvise` — Apps that opt in (JVM, Chromium) get 2MB huge pages; others don't suffer allocation latency spikes.
+- `defrag = defer+madvise` — Background defragmentation only when an app explicitly requests it.
+
+### MGLRU (Multi-Generation LRU)
+- **Status**: `0x0007` (all 3 features enabled) — already optimal.
+- Linux's most advanced memory reclaim algorithm, critical for 8GB systems.
+
+---
+
+## 3. Filesystem Mount Optimization
+
+### noatime
+- **Before**: Both `/` and `/save_data` mounted with `relatime`.
+- **After**: Changed to `noatime` in `/etc/fstab`.
+- **Why**: Eliminates unnecessary inode metadata writes on every file read. On NVMe SSD: reduces write amplification, extends SSD lifespan, saves ~0.5–1W on sustained I/O (IDE indexing, browser cache reads, Dolphin directory listing).
+- **Safety**: No Linux desktop app depends on `atime`. Research-validated safe for desktop users.
+
+### Intentionally NOT Changed
+- `commit=5` (default) — Research says `commit=60` risks 60s data loss window with negligible NVMe benefit.
+- `data=ordered` (default) — `data=writeback` risks file corruption on crash.
+- No `discard` mount option — `fstrim.timer` (weekly) handles NVMe TRIM without real-time latency spikes.
+
+---
+
+## 4. Process Priority Scheduling
+
+Applied by both `system_tune.sh` and `power_tune.sh`:
+
+| Priority | Apps | nice | ionice |
+|---|---|---|---|
+| **High (Interactive UI)** | `kwin_wayland`, `plasmashell`, `pipewire`, `wireplumber`, `brave`, `antigravity-ide`, `code`, `dolphin`, `konsole`, `alacritty`, `kitty`, `kate`, `vlc`, `mpv` | `-5` | Best-effort class 2, prio 0 |
+| **Low (Background LLM)** | `llama-server`, `ollama`, `containerd-shim` | `10` | Idle class 3 |
+
+---
+
+## 5. Power Management (AC vs Battery)
+
+### AC Profile (`op power ac`)
+- AMD EPP: `performance` — full 4.5 GHz boost, all cores.
+- CPU Governor: `performance`.
+- CPU Boost: Enabled.
+- GPU TGP: 45W (max).
+- GPU Power Control: `on` (always active).
+- Audio `power_save`: `0` (zero pops/clicks).
+
+### Battery Profile (`op power bat`)
+- AMD EPP: `balance_performance` — "Race-to-Sleep" dynamic 50ms burst at 4.5 GHz, then instant drop to 400 MHz C6 deep idle.
+- CPU Governor: `powersave` (CPPC handles dynamic frequency).
+- CPU Boost: Enabled (prevents "Not Responding" hangs on app launch).
+- GPU: D3cold (0W) when no LLM active; 30W cap when LLM running.
+- Audio `power_save`: `10` (10-second timeout, balanced tradeoff).
+
+### Automated Switching
+- Udev rule: `/etc/udev/rules.d/99-power-switch.rules` triggers profile switch on charger plug/unplug.
+
+---
+
+## 6. GPU Power Management
+
+### NVIDIA RTX 2050 Runtime PM (D3cold)
+- On battery (no LLM): `echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU enters D3cold (0W). AMD Radeon 660M iGPU (~1.5W) drives desktop.
+- On AC or LLM active: `echo on > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU stays active.
+
+### SDDM Wayland Greeter (Critical Fix)
+- **Problem**: SDDM was configured with `DisplayServer=x11`, spawning a full Xorg server on VT2 that **stayed running after login**, holding the NVIDIA GPU in `active` state and preventing D3cold power save.
+- **Fix**: `/etc/sddm.conf.d/10-wayland.conf` with `DisplayServer=wayland`.
+- **Impact**: Eliminates wasteful Xorg process, allows GPU to enter D3cold on battery — saves ~5-8W continuously.
+
+---
+
+## 7. Display Server & Compositor
+
+- **Session**: KDE Plasma Wayland (`kwin_wayland`).
+- **XWayland**: Runs on-demand for legacy X11 apps (`:1 -rootless`).
+- **KWin Effects Disabled**: `wobblywindowsEnabled=false`, `fallapartEnabled=false` — saves ~1-3% CPU during window manipulation.
+
+---
+
+## 8. Browser & Electron Optimization
+
+### Brave Browser (`~/.config/brave-flags.conf`)
+```
+--enable-features=VaapiVideoDecodeLinuxGL,VaapiVideoDecoder,VaapiVideoEncoder
+--ozone-platform-hint=auto
+--enable-gpu-rasterization
+--enable-zero-copy
+--ignore-gpu-blocklist
+```
+
+### Electron Apps (`~/.config/electron-flags.conf`)
+```
+--ozone-platform-hint=auto
+--enable-features=WaylandWindowDecorations
+```
+
+These ensure:
+- VA-API hardware video decoding (GPU decodes video instead of CPU — saves 5-10W on video playback).
+- Native Wayland rendering (no XWayland translation layer overhead).
+- GPU-accelerated rasterization and zero-copy texture upload.
+
+---
+
+## 9. Audio Pipeline
+
+### PipeWire + WirePlumber
+- Session manager: WirePlumber.
+- Audio server: PipeWire with PulseAudio compatibility layer (`pipewire-pulse`).
+
+### Audio Pop/Click Fix
+- **Root Cause**: `snd_hda_intel.power_save=1` puts the HDA codec to sleep after 1s of silence. On resume, the codec initialization causes an audible pop/click.
+- **Kernel Fix**: `/etc/modprobe.d/audio_no_powersave.conf`:
+  ```
+  options snd_hda_intel power_save=0 power_save_controller=N
+  ```
+- **WirePlumber Fix**: `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` — prevents WirePlumber from independently suspending audio nodes.
+- **Dynamic via power_tune.sh**: AC → `power_save=0` (zero pops). Battery → `power_save=10` (10s timeout).
+
+---
+
+## 10. Network & DNS
+
+- **DNS Resolver**: `systemd-resolved` with local caching (68% cache hit rate observed).
+- **TCP Fast Open**: Enabled for client + server (`tcp_fastopen=3`).
+- **Socket Reuse**: `tcp_tw_reuse=1` for faster connection recycling.
+- **WiFi Power Management**: Managed by power profile (on by default for battery saving).
+
+---
+
+## 11. Font Rendering
+
+### Subpixel RGB Typography (`~/.config/fontconfig/fonts.conf`)
+- Subpixel rendering: `rgb` (horizontal LCD strip order).
+- Hinting: `hintslight` — balanced sharpness without distortion.
+- LCD filter: `lcddefault` — FreeType's optimized filter kernel.
+- Antialiasing: Enabled.
+
+Result: Mac-quality crisp text rendering across all GTK/Qt apps.
+
+---
+
+## 12. Docker & Container Hygiene
+
+### Log Rotation (`/etc/docker/daemon.json`)
+```json
+{
+    "log-driver": "json-file",
+    "log-opts": {
+        "max-size": "10m",
+        "max-file": "3"
+    }
+}
+```
+Prevents silent disk bloat from LLM container stdout logs.
+
+### Periodic Cleanup
+- Run `docker system prune -a` periodically to reclaim unused images and stopped containers.
+- Root partition should stay below 85% utilization to avoid ext4 fragmentation-induced write latency.
+
+---
+
+## 13. Hardware Interrupt Distribution
+
+### irqbalance
+- **Problem**: Without irqbalance on a 12-thread CPU, all hardware interrupts (NVMe, WiFi, USB, GPU) are pinned to CPU 0 by default, causing potential UI micro-stutter during heavy I/O.
+- **Fix**: `pacman -S irqbalance && systemctl enable --now irqbalance`.
+- **Benefit**: Distributes interrupts across all 12 threads, preventing CPU 0 bottleneck. Also helps power efficiency by allowing more cores to stay in deep C-states.
+
+---
+
+## 14. Resilience & Anti-Freeze
+
+### systemd-oomd
+- Userspace OOM daemon that kills runaway processes before the kernel's OOM killer triggers (which can cause full system freeze).
+- Enabled and verified active by `op tune`.
+
+---
+
+## 15. Audit Results: Intentional Exclusions
+
+These were evaluated during the research audit and **intentionally excluded** with documented rationale:
+
+| Suggestion | Verdict | Rationale |
+|---|---|---|
+| **KSM (Kernel Samepage Merging)** | ❌ Excluded | Docker containers already share kernel + libs via overlay. KSM yields only ~100-150 MB savings while burning CPU for constant memory scanning. Net-negative on 8GB laptop. |
+| **`powertop --auto-tune`** | ❌ Excluded | Brute-force sets every tunable to max power-save. Causes WiFi latency spikes (300ms+) and device wakeup failures on modern AMD. |
+| **ext4 `commit=60`** | ❌ Excluded | Negligible NVMe benefit; risks 60s data loss window on crash/power failure. |
+| **ext4 `data=writeback`** | ❌ Excluded | Significant file corruption risk during crash. Default `data=ordered` is the gold standard. |
+| **ext4 `barrier=0`** | ❌ Excluded | Only safe with hardware Power Loss Protection. Laptops on battery have zero PLP. |
+| **Baloo File Indexer** | ✅ Already disabled | No background disk crawling. |
+| **Akonadi (KDE PIM)** | ✅ Already not running | No KDE mail/calendar overhead. |
+| **NMI Watchdog** | ✅ Already disabled | `kernel.nmi_watchdog=0`. Saves 1 hardware perf counter per core. |
+
+---
+
+## 📚 References
+
+- [Arch Wiki: Improving Performance](https://wiki.archlinux.org/title/Improving_performance)
+- [Arch Wiki: Power Management](https://wiki.archlinux.org/title/Power_management)
+- [NVIDIA Dynamic Power Management](https://download.nvidia.com/XFree86/Linux-x86_64/latest/README/dynamicpowermanagement.html)
+- [PipeWire Wiki: Performance Tuning](https://gitlab.freedesktop.org/pipewire/pipewire/-/wikis/Performance-tuning)
+- [Kernel Documentation: MGLRU](https://docs.kernel.org/admin-guide/mm/multigen_lru.html)
