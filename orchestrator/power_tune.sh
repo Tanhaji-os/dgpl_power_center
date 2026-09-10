@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 🔋 POWER_TUNE.SH — 1–10 Calibrated Power Dial, Auto & Thermal Guard (v4.1)
+# 🔋 POWER_TUNE.SH — 1–10 Calibrated Power Dial, Default Level 1, Auto & Thermals (v4.2)
 # ==============================================================================
 # Tuned for AMD Ryzen 5 7535HS (Zen 3+ CPPC) + NVIDIA RTX 2050 Mobile
 #
 # Features:
+#   Default Mode:   Battery = Level 1 (<3.0W Ultra-Eco) | AC = Level 10 (45W Max)
+#   Auto Mode:      Dynamic auto-scaling by battery % (Level 6 >80%, 5 30-80%, 3 16-30%, 1 <=15%)
 #   1–10 Dial:      Precision manual power level from Ultra-Eco (1) to Unleashed (10)
 #   Named Profiles: ac (10), bat (6), super (5), super+ (3)
-#   Auto Mode:      Dynamic auto-tuning based on AC status & battery capacity
-#   Auto-Reset:     Manual overrides live in tmpfs (/run/op-power-mode); resets on reboot
+#   Auto-Reset:     Overrides live in tmpfs (/run/op-power-mode); resets to Default on reboot
 #   Thermal Guard:  Monitors CPU/GPU temps and safeguards against thermal stress
 #   Burst:          Temporary N-second turbo boost (e.g. op power burst 5)
 #   Telemetry:      Live CPU/GPU temps, wattage, frequencies, battery discharge & health
@@ -380,6 +381,29 @@ apply_level() {
     echo "$lvl" > "$STATE_FILE" 2>/dev/null || true
 }
 
+apply_default_profile() {
+    elevate_if_needed "default"
+
+    local ac_state
+    ac_state=$(get_power_source)
+
+    echo -e "${BOLD}${CYAN}===================================================================${NC}"
+    echo -e "${BOLD}${CYAN}👑 ENGAGING DEFAULT POWER PROFILE (AC=${ac_state})${NC}"
+    echo -e "${BOLD}${CYAN}===================================================================${NC}"
+
+    if [[ "$ac_state" == "1" ]]; then
+        echo -e "${GREEN}🔌 AC Power Connected → Engaging Level 10 (AC Unleashed 45W)${NC}"
+        apply_level 10
+    else
+        echo -e "${RED}🔋 Discharging on Battery → Engaging Default Level 1 (Emergency Ultra-Eco <3W)${NC}"
+        apply_level 1
+    fi
+
+    # Mark state as 'default'
+    echo "default" > "$STATE_FILE" 2>/dev/null || true
+    echo "$ac_state" > "$LAST_AC_FILE" 2>/dev/null || true
+}
+
 apply_auto_profile() {
     elevate_if_needed "auto"
 
@@ -388,7 +412,7 @@ apply_auto_profile() {
     cap=$(get_battery_capacity)
 
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
-    echo -e "${BOLD}${CYAN}🔄 INTELLIGENT AUTO POWER SELECTOR (AC=${ac_state}, Battery=${cap}%)${NC}"
+    echo -e "${BOLD}${CYAN}🔄 INTELLIGENT AUTO DYNAMIC SCALER (AC=${ac_state}, Battery=${cap}%)${NC}"
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
 
     if [[ "$ac_state" == "1" ]]; then
@@ -409,7 +433,7 @@ apply_auto_profile() {
     fi
 
     apply_level "$target_level"
-    # Overwrite state to 'auto' so status & timers know auto mode is active
+    # Overwrite state to 'auto' so status & timers know dynamic auto mode is active
     echo "auto" > "$STATE_FILE" 2>/dev/null || true
     echo "$ac_state" > "$LAST_AC_FILE" 2>/dev/null || true
 }
@@ -418,26 +442,34 @@ apply_periodic_check() {
     elevate_if_needed "periodic"
 
     local current_mode ac_state last_ac
-    current_mode=$(cat "$STATE_FILE" 2>/dev/null || echo "auto")
+    current_mode=$(cat "$STATE_FILE" 2>/dev/null || echo "default")
     ac_state=$(get_power_source)
     last_ac=$(cat "$LAST_AC_FILE" 2>/dev/null || echo "$ac_state")
 
-    # If AC state changed (plugged in or unplugged), always re-evaluate auto profile
+    # If AC state changed (plugged in or unplugged), re-evaluate based on mode
     if [[ "$ac_state" != "$last_ac" ]]; then
         echo "$ac_state" > "$LAST_AC_FILE" 2>/dev/null || true
-        apply_auto_profile
+        if [[ "$current_mode" == "auto" ]]; then
+            apply_auto_profile
+        else
+            apply_default_profile
+        fi
         return
     fi
 
-    # If in auto mode, update level dynamically based on battery discharge
-    if [[ "$current_mode" == "auto" || "$current_mode" == "" ]]; then
+    # If in dynamic auto mode, update level dynamically based on battery discharge
+    if [[ "$current_mode" == "auto" ]]; then
         apply_auto_profile
     fi
+    # If in default mode or manual 1..10, do not interfere (level stays locked)
 }
 
 apply_temporary_burst() {
     local duration="${1:-5}"
     elevate_if_needed "burst" "$duration"
+
+    local current_mode
+    current_mode=$(cat "$STATE_FILE" 2>/dev/null || echo "default")
 
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
     echo -e "${BOLD}${CYAN}⚡ TRIGGERING TEMPORARY TURBO BURST (${duration} SECONDS)${NC}"
@@ -450,8 +482,14 @@ apply_temporary_burst() {
     echo -e "${GREEN}🚀 Turbo burst active! Sleeping for ${duration}s...${NC}"
     sleep "$duration"
 
-    echo -e "${YELLOW}🔄 Burst complete. Re-engaging optimal power profile...${NC}"
-    apply_auto_profile
+    echo -e "${YELLOW}🔄 Burst complete. Re-engaging ${current_mode} power profile...${NC}"
+    if [[ "$current_mode" == "auto" ]]; then
+        apply_auto_profile
+    elif [[ "$current_mode" =~ ^[0-9]+$ ]]; then
+        apply_level "$current_mode"
+    else
+        apply_default_profile
+    fi
 }
 
 show_status() {
@@ -467,7 +505,7 @@ show_status() {
     gpu_temp=$(get_gpu_temp)
     p_watts=$(get_battery_power_watts)
     bat_st=$(get_battery_status)
-    mode_tag=$(cat "$STATE_FILE" 2>/dev/null || echo "auto (clean boot)")
+    mode_tag=$(cat "$STATE_FILE" 2>/dev/null || echo "default (Battery Level 1 / AC Level 10)")
 
     if [[ "$ac_state" == "1" ]]; then
         echo -e "${BOLD}Power Source:${NC}       ${GREEN}🔌 AC Power (Plugged In / Charging)${NC}"
@@ -475,7 +513,7 @@ show_status() {
         echo -e "${BOLD}Power Source:${NC}       ${YELLOW}🔋 Battery (${cap}%) [${bat_st}] - Discharge: ${GREEN}${p_watts}${NC}"
     fi
 
-    echo -e "${BOLD}Active Dial Mode:${NC}   ${BOLD}${CYAN}${mode_tag}${NC} ${MAGENTA}(Auto-resets to 'auto' on reboot)${NC}"
+    echo -e "${BOLD}Active Dial Mode:${NC}   ${BOLD}${CYAN}${mode_tag}${NC} ${MAGENTA}(Default: Bat=1, AC=10 | Auto-resets on reboot)${NC}"
     echo -e "${BOLD}Thermal Telemetry:${NC}  CPU: ${GREEN}${cpu_temp}${NC} | iGPU: ${GREEN}${igpu_temp}${NC} | dGPU: ${GREEN}${gpu_temp}${NC}"
 
     # CPU Policy & ASPM
@@ -547,7 +585,7 @@ show_thermal_detailed() {
     fi
 }
 
-MODE="${1:-auto}"
+MODE="${1:-default}"
 
 case "$MODE" in
     1|2|3|4|5|6|7|8|9|10)
@@ -565,8 +603,11 @@ case "$MODE" in
     super+|ultra|superplus)
         apply_level 3
         ;;
-    auto|reset|default)
+    auto)
         apply_auto_profile
+        ;;
+    default|reset)
+        apply_default_profile
         ;;
     periodic|cron|check)
         apply_periodic_check
@@ -582,7 +623,7 @@ case "$MODE" in
         show_thermal_detailed
         ;;
     *)
-        echo -e "${RED}Usage: power_tune.sh [1-10|auto|reset|ac|bat|super|super+|burst [sec]|status|temp]${NC}"
+        echo -e "${RED}Usage: power_tune.sh [1-10|default|auto|reset|ac|bat|super|super+|burst [sec]|status|temp]${NC}"
         exit 1
         ;;
 esac
