@@ -86,7 +86,18 @@ done
 # 6. Ensure systemd-oomd watchdog is active
 systemctl is-active --quiet systemd-oomd || systemctl start systemd-oomd 2>/dev/null || true
 
-echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities & systemd-oomd watchdog active.${NC}"
+# 7. Samba & File Manager IPC Latency Hardening (Zero-Hang NetBIOS & Hostname Resolution)
+if [[ -f "/etc/samba/smb.conf" ]]; then
+    if ! grep -q "disable netbios = yes" /etc/samba/smb.conf 2>/dev/null; then
+        sed -i '/\[global\]/a \    name resolve order = host\n    disable netbios = yes' /etc/samba/smb.conf
+    fi
+    [[ -d "/var/cache/samba/msg.lock" ]] && chmod 1777 /var/cache/samba/msg.lock 2>/dev/null || true
+fi
+if [[ -f "/etc/hosts" ]]; then
+    grep -q "hacker-pc" /etc/hosts || echo -e "127.0.0.1\thacker-pc localhost\n::1\t\thacker-pc localhost" >> /etc/hosts
+fi
+
+echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
 echo -e "\n${BOLD}${CYAN}📊 WORKSTATION TELEMETRY POSTURE:${NC}"
