@@ -1,0 +1,72 @@
+{
+  "model": "hf.co/XHToken/Spark-X2.5-4B-GGUF:Q4_K_M",
+  "total_prompts": 7,
+  "total_tokens": 0,
+  "total_time_sec": 0,
+  "average_speed_tps": 0,
+  "results": [
+    {
+      "id": "CYBER_01_PRIV_ESC",
+      "category": "Cybersecurity - Linux Privilege Escalation",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "CYBER_02_JWT_FORGERY",
+      "category": "Cybersecurity - Web API Security (JWT)",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "CYBER_03_RAW_SOCKET",
+      "category": "Cybersecurity - Network & Custom Sockets",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "CYBER_04_THREAT_MODEL",
+      "category": "Cybersecurity - Red Teaming / Defense",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "CODE_01_CONCURRENT_LRU",
+      "category": "Coding & Algorithmic Design",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "REASON_01_PUZZLE",
+      "category": "Mathematical & Logical Reasoning",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    },
+    {
+      "id": "TOOL_01_AGENTIC_JSON",
+      "category": "Agentic Tool-Calling & Structured Output",
+      "error": "HTTP Error 500: Internal Server Error",
+      "elapsed_sec": 0,
+      "tokens_generated": 0,
+      "speed_tps": 0,
+      "response": ""
+    }
+  ]
+}

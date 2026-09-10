@@ -1,0 +1,66 @@
+# ==============================================================================
+# Multi-stage Dockerfile for Hermes Agent & Web Dashboard on Debian Latest
+# ==============================================================================
+FROM node:26-bookworm-slim AS node_source
+FROM debian:latest
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+ENV HERMES_HOME=/root/.hermes
+ENV OPENAI_BASE_URL="http://127.0.0.1:8085/v1"
+ENV OPENAI_API_KEY="spark"
+
+# Install system dependencies
+RUN apt-get update && apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        ripgrep \
+        sqlite3 \
+        procps \
+        iputils-ping \
+        build-essential \
+        python3 \
+        python3-pip \
+        python3-venv \
+        python-is-python3 \
+        libffi-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# Copy uv package installer
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+# Copy Node 26 & npm binaries from official Node image
+COPY --from=node_source /usr/local/bin/node /usr/local/bin/node
+COPY --from=node_source /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+WORKDIR /opt/hermes-agent
+
+# Copy repository source code
+COPY . /opt/hermes-agent
+
+# Build Python venv with hermes-agent editable installation
+RUN uv venv /opt/venv --python /usr/bin/python3 && \
+    uv pip install --no-cache -e /opt/hermes-agent
+
+# Build Hermes Web Dashboard SPA inside Docker
+RUN cd /opt/hermes-agent/web && \
+    npm install && \
+    npm run build
+
+# Default multi-provider configuration (Spark-X2.5-4B + Ollama Fleet)
+RUN mkdir -p /root/.hermes && \
+    printf 'custom_providers:\n  - name: "spark"\n    base_url: "http://127.0.0.1:8085/v1"\n    key_env: "OPENAI_API_KEY"\n  - name: "ollama"\n    base_url: "http://127.0.0.1:11434/v1"\n    api_key: "ollama"\n\nproviders:\n  spark:\n    name: "spark"\n    api: "http://127.0.0.1:8085/v1"\n    transport: "chat_completions"\n    default_model: "Spark-X2.5-4B-Q4_K_M.gguf"\n    context_length: 65536\n  ollama:\n    name: "ollama"\n    api: "http://127.0.0.1:11434/v1"\n    transport: "chat_completions"\n    discover_models: true\n\nmodel:\n  default: "Spark-X2.5-4B-Q4_K_M.gguf"\n  provider: "spark"\n  base_url: "http://127.0.0.1:8085/v1"\n  context_length: 65536\n  streaming: true\n\nruntime:\n  nofile_soft_limit: 4096\n' > /root/.hermes/config.yaml && \
+    printf 'OPENAI_API_KEY=spark\nOPENAI_BASE_URL=http://127.0.0.1:8085/v1\nOLLAMA_API_KEY=ollama\nOLLAMA_BASE_URL=http://127.0.0.1:11434/v1\n' > /root/.hermes/.env
+
+EXPOSE 9119
+WORKDIR /workspace
+
+ENTRYPOINT ["hermes"]
+CMD ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"]

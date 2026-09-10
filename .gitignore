@@ -1,0 +1,11 @@
+*.gguf
+*.bin
+*.safetensors
+*.tar.gz
+*.zip
+.env
+__pycache__/
+*.pyc
+node_modules/
+.hermes/
+.hermes_workspace/
