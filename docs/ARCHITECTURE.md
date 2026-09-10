@@ -16,11 +16,13 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 |  │                        SYSTEM OPTIMIZATION LAYER (op tune)                          │  |
 |  │  ZRAM 8G (zstd) │ sysctl tuning │ Priority Scheduling │ systemd-oomd │ irqbalance  │  |
 |  │  noatime ext4   │ zswap=off     │ VA-API HW Accel      │ Font Render  │ Audio Fix   │  |
+|  │  Browser RAM Opt│ GLIBC Compaction│ KWin Memory Lock  │ HID Zero-Lag │ Sub-ms Sched│  |
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
 |  ┌─────────────────────────────────────────────────────────────────────────────────────┐  |
-|  │                    POWER MANAGEMENT LAYER (op power ac|bat)                         │  |
-|  │  AMD CPPC EPP │ CPU Boost │ GPU D3cold/45W │ Audio power_save │ Udev Auto-Switch   │  |
+|  │                 3-TIER DYNAMIC POWER LAYER (op power ac|bat|super|auto)             │  |
+|  │  Tier 1 (AC 45W) │ Tier 2 (Bat >30% ASPM/Race-to-Sleep) │ Tier 3 (Super Eco <5W)  │  |
+|  │  PCIe ASPM Policy │ Global PCI Runtime PM │ WiFi Power Save │ Udev & Systemd Auto   │  |
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
 |  +---------------------------+    +---------------------------+    +---------------+      |
@@ -54,6 +56,7 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 | **CPU Core Affinity** | 6 Cores / 12 Threads | Pinned via `--cpuset-cpus="0-7"` |
 | **Disk Storage** | NVMe SSD (512 GiB) | `/save_data` persistent mount, `noatime`, read-only model binds |
 | **Interrupt Distribution** | irqbalance | Hardware IRQs balanced across all 12 threads |
+| **Input Immunity** | KWin / Libinput | `MemoryLow=256M` (Swap-Immune), `Nice=-11`, `SCHED_RR`, sub-ms preemption |
 
 ---
 
@@ -91,5 +94,14 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 │                                                          │
 │  zswap = DISABLED (prevents double-compression waste)    │
 │  systemd-oomd = ACTIVE (anti-freeze watchdog)            │
+│  GLIBC Compaction = MALLOC_ARENA_MAX=2 (Zero heap waste) │
 └──────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## 5. 3-Tier Power Management Architecture
+
+- **Tier 1 (AC Full-Power)**: 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on.
+- **Tier 2 (Battery Balanced >30%)**: Race-to-Sleep 50ms burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
+- **Tier 3 (Super Power Saving $\le$30%)**: CPU Boost disabled (drops CPU wattage to <5W), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W, 60 FPS fluidity retained via compositor priority.
