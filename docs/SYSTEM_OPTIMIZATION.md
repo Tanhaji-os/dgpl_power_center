@@ -273,9 +273,12 @@ MALLOC_TRIM_THRESHOLD_=131072
 
 ### Dolphin File Manager Startup & Places Optimization
 - **Cleaned `~/.local/share/user-places.xbel`**:
-  - Removed dead `gdrive:/google11` and offline `kdeconnect://` device endpoints (preventing 17-second network timeouts on launch).
+  - Removed dead `gdrive:/google11` and offline `kdeconnect://` device endpoints (e.g. `RMX3710` phone) which caused 5–17 second synchronous network timeouts on launch.
   - Set `GroupState-Remote-IsHidden=true` to prevent aggressive mDNS network scanning on startup.
-- **Cleaned `~/.config/dolphinrc`**:
+- **Cleaned `~/.config/dolphinrc` & Session State**:
+  - Set `RememberOpenedTabs=false` and `OpenHome=true` — prevents restoring 20+ tabs (and dead FTP/media endpoints) on launch.
+  - Purged stale `/home/vikas/.config/session/dolphin_dolphin_dolphin` session dump.
+  - Reset `~/.local/state/dolphinstaterc` to disable `infoDock` (Information panel) from performing blocking recursive folder/metadata calculations on startup.
   - Dropped broken `appimagethumbnail` (preventing missing `libappimage.so.1.0` crashes in `kioworker`).
   - Disabled `directorythumbnail` to eliminate blocking stat/read calls inside FUSE and heavy directory trees.
 
