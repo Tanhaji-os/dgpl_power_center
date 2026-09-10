@@ -55,35 +55,78 @@ op_llm_run/
 
 ---
 
+## 👑 Master CLI: `op`
+
+The unified control tool for both system optimization and local LLM orchestration:
+
+```bash
+# Apply Mac-smooth 60 FPS desktop tuning & zero-thrash ZRAM (8GB)
+op tune
+
+# Start Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
+op start spark
+
+# Start Ollama Engine (Port 11434) + Hermes Dashboard (Port 9119)
+op start ollama
+
+# Stop all LLM containers & reclaim 100% GPU VRAM + host RAM for pure workstation use
+op stop
+
+# Show real-time CPU, GPU VRAM, RAM, ZRAM & container health
+op status
+
+# Interactive GPU mode switcher
+op switch
+
+# Open Hermes Web Dashboard in browser
+op web
+
+# Launch interactive Hermes terminal agent
+op cli
+
+# Run automated Spark benchmark suite
+op benchmark
+```
+
+---
+
+## ⚡ Mac-Smooth Workstation Optimization (60 FPS & Zero Swap Thrash)
+
+For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal, Dolphin file manager, 4K video) alongside background LLM inference:
+
+- **ZRAM 8.0 GiB (`ram * 1.0`) with `zstd`**: In-RAM compression eliminates slow NVMe disk swap page faults (`kswapd0` disk thrashing).
+- **Consolidated Sysctl (`/etc/sysctl.d/99-mac-smooth-performance.conf`)**:
+  - `vm.swappiness = 15` (Favors physical RAM for active GUI applications).
+  - `vm.vfs_cache_pressure = 50` (Retains directory & file tree metadata in RAM for instant Dolphin/IDE browsing).
+  - `vm.watermark_boost_factor = 0` (Eliminates memory allocation micro-stutters).
+  - `vm.page-cluster = 0` & `vm.compaction_proactiveness = 0` (Optimized for ZRAM compression).
+- **CPU & I/O Priority Scheduling**:
+  - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `antigravity-ide`, `dolphin`, `konsole`) get high scheduling priority (`nice -n -5`, best-effort IO).
+  - Background LLMs and Docker containers run at low priority (`nice -n 10`, idle IO).
+
+---
+
 ## 🚀 Quickstart
 
-### 1. Launch the Orchestrator
+### 1. Unified Control
+```bash
+./op.sh tune
+./op.sh start spark
+```
+
+### 2. Manual Orchestration
 ```bash
 bash orchestrator/switch_gpu_mode.sh
 ```
 
-### 2. Launch Interactive Hermes CLI
+### 3. Live Status & Telemetry
 ```bash
-bash agents/hermes-agent/run_hermes.sh
+./op.sh status
 ```
 
-### 3. Launch Web Dashboard
+### 4. Stop All Services
 ```bash
-bash agents/hermes-agent/run_hermes_web.sh
-```
-Open [http://127.0.0.1:9119](http://127.0.0.1:9119) in your browser.
-
----
-
-## 📊 Live Status & Telemetry
-```bash
-bash orchestrator/status.sh
+./op.sh stop
 ```
 
----
-
-## 🛑 Stop All Services
-```bash
-bash orchestrator/stop_all.sh
-```
 
