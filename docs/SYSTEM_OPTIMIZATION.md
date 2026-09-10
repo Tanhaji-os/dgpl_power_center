@@ -361,6 +361,8 @@ These were evaluated during the research audit and **intentionally excluded** wi
 | **ext4 `commit=60`** | ❌ Excluded | Negligible NVMe benefit; risks 60s data loss window on crash/power failure. |
 | **ext4 `data=writeback`** | ❌ Excluded | Significant file corruption risk during crash. Default `data=ordered` is the gold standard. |
 | **ext4 `barrier=0`** | ❌ Excluded | Only safe with hardware Power Loss Protection. Laptops on battery have zero PLP. |
+| **TLP (Power Management Daemon)** | ❌ Masked / Disabled | Conflicts with custom 4-Tier AMD CPPC EPP, PCIe ASPM, and GPU D3cold policies. Replaced by native `op-power-auto` engine. |
+| **Power-Profiles-Daemon** | ❌ Masked / Disabled | Conflicts with hardware CPPC autonomous frequency scaling. |
 | **Baloo File Indexer** | ✅ Already disabled | No background disk crawling. |
 | **Akonadi (KDE PIM)** | ✅ Already not running | No KDE mail/calendar overhead. |
 | **NMI Watchdog** | ✅ Already disabled | `kernel.nmi_watchdog=0`. Saves 1 hardware perf counter per core. |
