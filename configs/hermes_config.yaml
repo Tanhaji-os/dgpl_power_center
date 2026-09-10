@@ -1,16 +1,17 @@
-custom_providers:
-  - name: "spark"
-    base_url: "http://127.0.0.1:8085/v1"
-    key_env: "OPENAI_API_KEY"
-  - name: "ollama"
-    base_url: "http://127.0.0.1:11434/v1"
-    api_key: "ollama"
+model:
+  default: "Spark-X2.5-4B-Q4_K_M.gguf"
+  provider: "spark"
+  base_url: "http://127.0.0.1:8085/v1"
+  context_length: 65536
+  streaming: true
 
 providers:
   spark:
     name: "spark"
     api: "http://127.0.0.1:8085/v1"
     transport: "chat_completions"
+    models:
+      - "Spark-X2.5-4B-Q4_K_M.gguf"
     default_model: "Spark-X2.5-4B-Q4_K_M.gguf"
     context_length: 65536
 
@@ -18,14 +19,55 @@ providers:
     name: "ollama"
     api: "http://127.0.0.1:11434/v1"
     transport: "chat_completions"
+    models:
+      - "spark:latest"
+      - "qwen3.5:4b"
+      - "qwen3.5:2b"
+      - "qwen3.5:0.8b"
+      - "qwen2.5:1.5b"
+      - "granite4:3b"
+      - "granite4:1b"
+      - "granite4:350m"
+      - "ministral-3:3b"
+      - "olmo-3:7b-instruct"
+      - "olmo-3:7b-think"
+      - "rnj-1:8b"
+      - "qwen3:4b"
+      - "qwen3:1.7b"
+      - "qwen3:0.6b"
+      - "deepseek-ocr:3b"
+      - "qwen3-vl:4b"
+      - "qwen3-vl:2b"
     discover_models: true
 
-model:
-  default: "Spark-X2.5-4B-Q4_K_M.gguf"
-  provider: "spark"
-  base_url: "http://127.0.0.1:8085/v1"
-  context_length: 65536
-  streaming: true
+custom_providers:
+  - name: "spark"
+    base_url: "http://127.0.0.1:8085/v1"
+    key_env: "OPENAI_API_KEY"
+    models:
+      - "Spark-X2.5-4B-Q4_K_M.gguf"
+  - name: "ollama"
+    base_url: "http://127.0.0.1:11434/v1"
+    api_key: "ollama"
+    models:
+      - "spark:latest"
+      - "qwen3.5:4b"
+      - "qwen3.5:2b"
+      - "qwen3.5:0.8b"
+      - "qwen2.5:1.5b"
+      - "granite4:3b"
+      - "granite4:1b"
+      - "granite4:350m"
+      - "ministral-3:3b"
+      - "olmo-3:7b-instruct"
+      - "olmo-3:7b-think"
+      - "rnj-1:8b"
+      - "qwen3:4b"
+      - "qwen3:1.7b"
+      - "qwen3:0.6b"
+      - "deepseek-ocr:3b"
+      - "qwen3-vl:4b"
+      - "qwen3-vl:2b"
 
 runtime:
   nofile_soft_limit: 4096
