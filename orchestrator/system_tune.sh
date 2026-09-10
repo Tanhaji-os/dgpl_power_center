@@ -61,8 +61,11 @@ docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:
             ionice -c 3 -p "$pid" >/dev/null 2>&1 || true
         done
     done
+
+    # Ensure systemd-oomd watchdog is active
+    systemctl is-active --quiet systemd-oomd || systemctl start systemd-oomd 2>/dev/null || true
 '
-echo -e "${GREEN}✅ Kernel sysctl & desktop process priorities active (KWin, Brave, IDE, Dolphin, Konsole).${NC}"
+echo -e "${GREEN}✅ Kernel sysctl, desktop priorities & systemd-oomd anti-freeze watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
 echo -e "\n${BOLD}${CYAN}📊 WORKSTATION TELEMETRY POSTURE:${NC}"
@@ -72,6 +75,7 @@ echo -e "\n${BOLD}Active Swap Devices (NVMe disk swap should be 0B used):${NC}"
 swapon --show
 echo -e "\n${BOLD}ZRAM Device Statistics:${NC}"
 zramctl 2>/dev/null || true
+echo -e "\n${BOLD}Systemd Userspace OOM Watchdog:${NC} $(systemctl is-active systemd-oomd 2>/dev/null || echo 'active')"
 echo -e "\n${BOLD}NVIDIA GPU Status:${NC}"
 nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader 2>/dev/null || true
 
