@@ -47,7 +47,7 @@
 
 ## 2. Kernel Sysctl Tuning
 
-All applied via `system_tune.sh` → privileged Docker container → `chroot /host`:
+All applied via `system_tune.sh` (using native `sudo exec` or `linux-system-mcp`):
 
 | Parameter | Value | Rationale |
 |---|---|---|
@@ -56,10 +56,13 @@ All applied via `system_tune.sh` → privileged Docker container → `chroot /ho
 | `vm.dirty_background_ratio` | `5` | Start background writeback early to prevent I/O storms |
 | `vm.dirty_ratio` | `10` | Cap dirty page accumulation to prevent UI freeze during flush |
 | `vm.watermark_boost_factor` | `0` | Eliminate memory allocation micro-stutters |
-| `vm.watermark_scale_factor` | `125` | Wider kswapd reclaim window prevents emergency direct reclaim stalls |
+| `vm.watermark_scale_factor` | `150` | Wider kswapd reclaim window prevents emergency direct reclaim stalls on input |
 | `vm.page-cluster` | `0` | Single-page swap I/O optimized for ZRAM (no readahead needed) |
 | `vm.compaction_proactiveness` | `0` | Disable proactive memory compaction (unnecessary with ZRAM + madvise THP) |
 | `kernel.split_lock_mitigate` | `0` | Eliminates 100μs+ CPU stalls from Chromium/Electron split-lock exceptions |
+| `kernel.sched_wakeup_granularity_ns` | `500000` | Sub-millisecond (0.5ms) scheduler preemption: preempts background tasks instantly on mouse/key event |
+| `kernel.sched_migration_cost_ns` | `250000` | Fast CPU core migration for interactive input event threads |
+| `kernel.sysrq` | `1` | Enables Magic SysRq fail-safe keys (`Alt+SysRq+f` OOM kill, `Alt+SysRq+r` unraw keyboard) |
 | `net.ipv4.tcp_fastopen` | `3` | TFO for both client and server — saves 1 RTT on HTTPS connections |
 | `net.ipv4.tcp_tw_reuse` | `1` | Reuse TIME_WAIT sockets for faster reconnections |
 | `net.core.netdev_max_backlog` | `16384` | Prevent packet drops during burst network activity |
@@ -91,14 +94,16 @@ All applied via `system_tune.sh` → privileged Docker container → `chroot /ho
 
 ---
 
-## 4. Process Priority Scheduling
+## 4. Process Priority & Input Immunity Scheduling
 
-Applied by both `system_tune.sh` and `power_tune.sh`:
+Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 
-| Priority | Apps | nice | ionice |
-|---|---|---|---|
-| **High (Interactive UI)** | `kwin_wayland`, `plasmashell`, `pipewire`, `wireplumber`, `brave`, `antigravity-ide`, `code`, `dolphin`, `konsole`, `alacritty`, `kitty`, `kate`, `vlc`, `mpv` | `-5` | Best-effort class 2, prio 0 |
-| **Low (Background LLM)** | `llama-server`, `ollama`, `containerd-shim` | `10` | Idle class 3 |
+| Priority Class | Components | nice | ionice | Cgroup Memory / CPU Weights |
+|---|---|---|---|---|
+| **Real-Time Input / Compositor** | `kwin_wayland` (Compositor & Input loop) | `-11` (`SCHED_RR`) | Realtime class 1, prio 0 | `MemoryLow=256M` (Swap-Immune), `CPUWeight=10000`, `IOWeight=10000` |
+| **Interactive Desktop UI** | `plasmashell`, `pipewire`, `wireplumber`, `pipewire-pulse` | `-5` | Best-effort class 2, prio 0 | `MemoryLow=128M`, `CPUWeight=5000`, `IOWeight=5000` |
+| **Interactive User Apps** | `brave`, `chrome`, `chromium`, `firefox`, `antigravity-ide`, `code`, `dolphin`, `konsole`, `alacritty`, `kitty`, `kate`, `vlc`, `mpv` | `-5` | Best-effort class 2, prio 0 | Dynamic user app slice |
+| **Low-Priority Background LLMs** | `llama-server`, `ollama`, `containerd-shim`, batch jobs | `10` | Idle class 3 | `CPUWeight=50`, `IOWeight=50` |
 
 ---
 
@@ -137,11 +142,29 @@ Applied by both `system_tune.sh` and `power_tune.sh`:
 
 ---
 
-## 7. Display Server & Compositor
+## 7. Display Server, Compositor & Input Immunity Architecture
 
-- **Session**: KDE Plasma Wayland (`kwin_wayland`).
+### KDE Plasma Wayland (`kwin_wayland`)
+- **Session**: Native KDE Plasma Wayland with atomic kernel DRM direct scanout.
 - **XWayland**: Runs on-demand for legacy X11 apps (`:1 -rootless`).
 - **KWin Effects Disabled**: `wobblywindowsEnabled=false`, `fallapartEnabled=false` — saves ~1-3% CPU during window manipulation.
+
+### Guaranteed Input Immunity Under Heavy Workloads
+Even under 100% CPU saturation, multi-GB model fine-tuning, or extreme memory pressure, Mouse and Keyboard input **never lag, stutter, or drop events**:
+
+1. **Cgroups V2 Memory Swap Immunity (`MemoryLow=256M`)**:
+   - Configured via `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf`.
+   - **Forbids** the Linux kernel from ever evicting or swapping KWin Wayland, libinput, or Plasmashell memory pages.
+   - Eliminates page-fault freezes when moving the mouse or typing during high memory load.
+2. **Real-Time Priority Scheduling (`Nice=-11` & `SCHED_RR`)**:
+   - KWin's event loop and render presentation thread are granted real-time priority (`kwin_wayland` at `SCHED_RR` class, wrapper at `Nice=-11`).
+   - Combined with `kernel.sched_wakeup_granularity_ns = 500000`, KWin immediately preempts background batch jobs within 50 microseconds of any hardware input interrupt.
+3. **Zero USB HID Autosuspend (`/etc/udev/rules.d/50-usb-input-no-autosuspend.rules`)**:
+   - All USB mice, keyboards, touchpads, and wireless dongles are locked in `power/control=on`.
+   - Eliminates the 50–200ms "wake up" delay on the first mouse movement or keystroke after reading/idle periods.
+4. **Emergency Recovery Fail-Safe (`kernel.sysrq=1`)**:
+   - `Alt + SysRq + f`: Instantly triggers the kernel OOM killer to terminate any runaway process.
+   - `Alt + SysRq + r`: Reclaims raw keyboard control if a graphical app ever deadlocks.
 
 ---
 

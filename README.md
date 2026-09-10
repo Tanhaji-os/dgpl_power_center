@@ -159,9 +159,12 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 | `~/.config/electron-flags.conf` | Native Wayland rendering + low-RAM flags for Electron apps |
 | `~/.config/environment.d/10-memory.conf` | System-wide GLIBC heap compaction (`ARENA_MAX=2`, instant RAM trim) |
 | `~/.mozilla/firefox/*/user.js` | Firefox in-RAM cache cap (64MB) + aggressive tab unloader |
+| `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf` | KWin Wayland swap immunity (`MemoryLow=256M`) & real-time scheduling (`SCHED_RR`) |
+| `~/.config/systemd/user/plasma-plasmashell.service.d/override.conf` | Plasmashell memory protection (`MemoryLow=128M`) & priority scheduling |
 | `~/.config/fontconfig/fonts.conf` | Subpixel RGB typography rendering |
 | `/etc/docker/daemon.json` | Docker log rotation (10MB max, 3 files) |
 | `/etc/sddm.conf.d/10-wayland.conf` | SDDM X11 greeter config (Wayland greeter unstable with NVIDIA) |
+| `/etc/udev/rules.d/50-usb-input-no-autosuspend.rules` | Zero-latency USB HID mouse/keyboard power autosuspend immunity |
 | `/etc/modprobe.d/audio_no_powersave.conf` | HDA audio pop/click prevention |
 | `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` | WirePlumber node suspend tuning |
 | `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery power profile switching |
