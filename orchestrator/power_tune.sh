@@ -197,7 +197,7 @@ get_gpu_temp() {
 
 elevate_if_needed() {
     if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-        exec sudo bash "$0" "$@"
+        exec sudo "$0" "$@"
     fi
 }
 
@@ -628,8 +628,12 @@ show_thermal_detailed() {
 
 MODE="${1:-default}"
 
-# Acquire non-blocking mutex lock for modifying actions to prevent race conditions
+# Elevate to root via sudo for modifying actions before acquiring mutex lock
 if [[ "$MODE" != "status" && "$MODE" != "temp" && "$MODE" != "thermal" && "$MODE" != "thermals" ]]; then
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+        exec sudo "$0" "$@"
+    fi
+    touch "$LOCK_FILE" 2>/dev/null && chmod 0666 "$LOCK_FILE" 2>/dev/null || true
     exec 200>"$LOCK_FILE"
     flock -w 5 200 || { echo -e "${RED}⚠️ Power tuner is locked by another process. Exiting cleanly.${NC}"; exit 0; }
 fi

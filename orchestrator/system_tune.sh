@@ -9,9 +9,9 @@
 
 set -euo pipefail
 
-# Elevate to root via sudo exec if not already running as root
+# Elevate to root via sudo if not already running as root
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-    exec sudo bash "$0" "$@"
+    exec sudo "$0" "$@"
 fi
 
 # ANSI Color Codes
