@@ -86,6 +86,15 @@ op cli
 
 # Run automated Spark benchmark suite
 op benchmark
+
+# Power Management: Switch to AC Full-Power Profile (45W GPU, Max Boost)
+op power ac
+
+# Power Management: Switch to Battery Zero-Lag Efficiency Profile (Race-to-Sleep, D3cold GPU)
+op power bat
+
+# Power Management: Live Power & Battery Telemetry
+op power status
 ```
 
 ---
@@ -103,6 +112,20 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 - **CPU & I/O Priority Scheduling**:
   - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `antigravity-ide`, `dolphin`, `konsole`) get high scheduling priority (`nice -n -5`, best-effort IO).
   - Background LLMs and Docker containers run at low priority (`nice -n 10`, idle IO).
+
+---
+
+## 🔋 Intelligent AC vs. Battery Power Management
+
+- **AC Power Profile (`op power ac`)**:
+  - Full CPU throughput with boost and `performance` EPP.
+  - Maximum 45W NVIDIA RTX 2050 GPU TGP.
+  - Zero thermal or power bottlenecks for local model fine-tuning, inference, and heavy compilation.
+- **Battery Zero-Lag Profile (`op power bat`)**:
+  - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps like Dolphin and Brave instantly without freezes or "Not Responding" hangs, then immediately drops to 400 MHz idle C6 state to maximize battery endurance.
+  - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 automatically suspends into D3cold state (0 Watts) when no LLMs are running; the power-efficient AMD Radeon 660M iGPU (~1.5W) powers the desktop. When LLMs run on battery, GPU power is capped to 30W to extend battery life.
+  - **Automated Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` automatically applies the optimal profile whenever the charger is plugged or unplugged.
+
 
 ---
 

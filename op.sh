@@ -46,6 +46,9 @@ show_help() {
     echo -e "  ${GREEN}op web${NC}                  Open Hermes Web Dashboard in browser"
     echo -e "  ${GREEN}op cli${NC}                  Launch interactive Hermes agent CLI"
     echo -e "  ${GREEN}op benchmark${NC}            Run automated Spark benchmark test harness"
+    echo -e "  ${GREEN}op power ac${NC}                Switch to AC full-performance profile (45W GPU, Max Boost)"
+    echo -e "  ${GREEN}op power bat${NC}               Switch to Battery zero-lag efficiency profile (Race-to-Sleep)"
+    echo -e "  ${GREEN}op power status${NC}            Show live power source, battery health, CPU EPP & wattage"
     echo -e "  ${GREEN}op help${NC}                 Show this help message\n"
 }
 
@@ -54,6 +57,10 @@ COMMAND="${1:-help}"
 case "$COMMAND" in
     tune|optimize)
         bash "${ORCH_DIR}/system_tune.sh"
+        ;;
+    power)
+        SUBCMD="${2:-status}"
+        bash "${ORCH_DIR}/power_tune.sh" "$SUBCMD"
         ;;
     start)
         TARGET="${2:-spark}"
