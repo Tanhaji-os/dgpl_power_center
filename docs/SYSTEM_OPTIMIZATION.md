@@ -12,10 +12,10 @@
 1. [Memory & Swap Architecture](#1-memory--swap-architecture)
 2. [Kernel Sysctl Tuning](#2-kernel-sysctl-tuning)
 3. [Filesystem Mount Optimization](#3-filesystem-mount-optimization)
-4. [Process Priority Scheduling](#4-process-priority-scheduling)
-5. [1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard](#5-110-calibrated-power-scaling-dial-auto--thermal-guard)
+4. [Process Priority & Safe Cgroup Scheduling](#4-process-priority--safe-cgroup-scheduling)
+5. [1–10 Calibrated Power Scaling Dial, Default Level 1 & Auto Scaler](#5-110-calibrated-power-scaling-dial-default-level-1--auto-scaler)
 6. [GPU Power Management](#6-gpu-power-management)
-7. [Display Server & Compositor](#7-display-server--compositor)
+7. [Display Server, Compositor & Input Immunity Architecture](#7-display-server-compositor--input-immunity-architecture)
 8. [Browser & Electron Optimization](#8-browser--electron-optimization)
 9. [Audio Pipeline](#9-audio-pipeline)
 10. [Network & DNS](#10-network--dns)
@@ -94,29 +94,46 @@ All applied via `system_tune.sh` (using native `sudo exec` or `linux-system-mcp`
 
 ---
 
-## 4. Process Priority & Input Immunity Scheduling
+## 4. Process Priority & Safe Cgroup Scheduling
 
-Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
+To prevent unprivileged user systemd service spawn crashes (`211/IOPRIO: Operation not permitted`), priority tuning uses a **2-layer hardened architecture**:
+
+1. **Layer 1: Safe Unprivileged Systemd Drop-Ins (`systemd --user`)**:
+   - `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf`:
+     ```ini
+     [Service]
+     MemoryLow=256M
+     CPUWeight=10000
+     ```
+   - `~/.config/systemd/user/plasma-plasmashell.service.d/override.conf`:
+     ```ini
+     [Service]
+     MemoryLow=128M
+     CPUWeight=5000
+     ```
+   - *Architecture Note*: Unprivileged user sessions lack `CAP_SYS_NICE`. Never put `Nice=-11`, `IOSchedulingClass=realtime`, or `IOWeight` in unprivileged user unit drop-ins; doing so causes systemd exit 211 and crashes the GUI login session.
+2. **Layer 2: Root-Privileged Dynamic Renicing (`op tune` / `system_tune.sh`)**:
+   - Executes with root capability to directly apply kernel-level real-time priority (`renice -n -11 -p $pid`, `ionice -c 2 -n 0 -p $pid`) to running PIDs with 0% crash risk.
 
 | Priority Class | Components | nice | ionice | Cgroup Memory / CPU Weights |
 |---|---|---|---|---|
-| **Real-Time Input / Compositor** | `kwin_wayland` (Compositor & Input loop) | `-11` (`SCHED_RR`) | Realtime class 1, prio 0 | `MemoryLow=256M` (Swap-Immune), `CPUWeight=10000`, `IOWeight=10000` |
-| **Interactive Desktop UI** | `plasmashell`, `pipewire`, `wireplumber`, `pipewire-pulse` | `-5` | Best-effort class 2, prio 0 | `MemoryLow=128M`, `CPUWeight=5000`, `IOWeight=5000` |
+| **Real-Time Input / Compositor** | `kwin_wayland` (Compositor & Input loop) | `-11` (Dynamic Root) | Realtime class 2, prio 0 | `MemoryLow=256M` (Swap-Immune), `CPUWeight=10000` |
+| **Interactive Desktop UI** | `plasmashell`, `pipewire`, `wireplumber`, `pipewire-pulse` | `-5` (Dynamic Root) | Best-effort class 2, prio 0 | `MemoryLow=128M`, `CPUWeight=5000` |
 | **Interactive User Apps** | `brave`, `chrome`, `chromium`, `firefox`, `antigravity-ide`, `code`, `dolphin`, `konsole`, `alacritty`, `kitty`, `kate`, `vlc`, `mpv` | `-5` | Best-effort class 2, prio 0 | Dynamic user app slice |
-| **Low-Priority Background LLMs** | `llama-server`, `ollama`, `containerd-shim`, batch jobs | `10` | Idle class 3 | `CPUWeight=50`, `IOWeight=50` |
+| **Low-Priority Background LLMs** | `llama-server`, `ollama`, `containerd-shim`, batch jobs | `10` | Idle class 3 | `CPUWeight=50` |
 
 ---
 
-## 5. 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
+## 5. 1–10 Calibrated Power Scaling Dial, Default Level 1 & Auto Scaler
 
-The power subsystem combines **named ergonomic profiles**, a **1–10 calibrated power scaling dial**, and **real-time thermal telemetry with reboot auto-reset**:
+The power subsystem combines **Default Mode (Battery Level 1 / AC Level 10)**, a **1–10 calibrated power scaling dial**, and **real-time thermal telemetry with reboot auto-reset**:
 
 ```
                        1–10 POWER SCALING DIAL MATRIX & CALIBRATED POWER CURVES
  ┌───────┬──────────────────────┬─────────────┬───────────┬─────────────┬──────────────┬──────────────┬───────────────┐
  │ Level │ Name / Profile       │ Target Pwr  │ AMD EPP   │ CPU Boost   │ PCIe ASPM    │ dGPU TGP     │ Auto-Trigger  │
  ├───────┼──────────────────────┼─────────────┼───────────┼─────────────┼──────────────┼──────────────┼───────────────┤
- │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery ≤ 15% │
+ │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery (Def) │
  │   2   │ Deep Battery Eco     │ ~ 3.5 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Manual Dial   │
  │   3   │ Super+ Eco (super+)  │ ~ 4.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery 16–30%│
  │   4   │ Adaptive Eco Short   │ ~ 4.5 W     │ bal_power │ 1 (3s burst)│ powersave    │ 0W (D3cold)  │ Manual Dial   │
@@ -125,18 +142,29 @@ The power subsystem combines **named ergonomic profiles**, a **1–10 calibrated
  │   7   │ Heavy Battery Pro    │ ~ 12.0 W    │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 30W TGP      │ Manual Dial   │
  │   8   │ AC Silent & Cool     │ ~ 20.0 W    │ bal_perf  │ 1 (4.5GHz)  │ default      │ 35W TGP      │ Manual Dial   │
  │   9   │ AC High Performance  │ ~ 35.0 W    │ perf      │ 1 (4.5GHz)  │ default      │ 40W TGP      │ Manual Dial   │
- │  10   │ AC Unleashed (ac)    │ ~ 45.0 W    │ perf      │ 1 (Max)     │ default      │ 45W Max TGP  │ AC Plugged In │
+ │  10   │ AC Unleashed (ac)    │ ~ 45.0 W    │ perf      │ 1 (Max)     │ default      │ 45W Max TGP  │ AC (Default)  │
  └───────┴──────────────────────┴─────────────┴───────────┴─────────────┴──────────────┴──────────────┴───────────────┘
 ```
 
-### Key Capabilities
+### Modes & Operation
 
-1. **Auto-Reset on Restart (`/run/op-power-mode`)**:
-   - Any manual dial selection (`op power 1..10`, `op power 7`, etc.) lives strictly in RAM-backed `tmpfs` (`/run/op-power-mode`).
-   - On system restart/reboot, `/run` is wiped clean, ensuring the laptop always boots into intelligent `auto` mode without manual intervention or stale locks.
-   - Manual reset is also available anytime via `op power reset` or `op power auto`.
+1. **Default Mode (`op power def` / `reset` / Startup)**:
+   - **On Battery (Without Charger)**: Automatically locks to **Level 1 (Emergency Ultra-Eco <3.0W)** for maximum platform battery life:
+     - CPU Boost: 0 (Disabled).
+     - EPP: `power`.
+     - ASPM: `powersupersave`.
+     - dGPU: Strict D3cold (0W).
+   - **On AC (With Charger)**: Automatically locks to **Level 10 (AC Unleashed 45W)**.
+   - **On Reboot**: System always resets to this Default mode (`/run` tmpfs auto-reset).
 
-2. **Thermal Guard & Component Telemetry (`op temp` / `op thermal`)**:
+2. **On-Demand Dynamic Auto Scaler (`op power auto`)**:
+   - When explicitly requested via `op power auto`, the background timer dynamically adapts power tiers based on live battery percentage:
+     - Battery $>80\%$ $\to$ Level 6 (Balanced Race-to-Sleep).
+     - Battery $31-80\%$ $\to$ Level 5 (Super Eco 5s Burst).
+     - Battery $16-30\%$ $\to$ Level 3 (Super+ Eco <4W).
+     - Battery $\le 15\%$ $\to$ Level 1 (Ultra-Eco <3W).
+
+3. **Thermal Guard & Telemetry (`op temp` / `op thermal`)**:
    - Real-time hardware temperature sensors:
      - **CPU (Tctl)**: AMD Ryzen 5 7535HS package temperature via `k10temp` (TjMax: 100°C, thermal headroom calculation).
      - **iGPU (Edge)**: AMD Radeon 680M edge sensor.
@@ -147,13 +175,8 @@ The power subsystem combines **named ergonomic profiles**, a **1–10 calibrated
      - **Battery (BAT0)**: Live capacity, charge status, discharge wattage in Watts, and health.
    - **Thermal Status Guard**: Automatically classifies health (🟢 Optimal <55°C, 🟡 Normal 55–75°C, 🟠 Elevated 75–85°C, 🔴 Throttle Risk >85°C).
 
-3. **On-Demand Turbo Burst (`op power burst [seconds]`)**:
+4. **On-Demand Turbo Burst (`op power burst [seconds]`)**:
    - Temporarily boosts CPU to full 4.5 GHz boost and performance EPP for $N$ seconds (default: 5s) for instant compile/app launch bursts, then smoothly returns to the background battery profile.
-
-4. **Background Periodic Adaptation (`op-power-auto.service` + `op-power-auto.timer`)**:
-   - Runs every 2 minutes in the background.
-   - If in `auto` mode: dynamically adjusts power level as the battery discharges (Tier 2 >80% $\to$ Tier 3 30–80% $\to$ Tier 4 16–30% $\to$ Tier 1 $\le 15\%$).
-   - If a manual level (1..10) is active: preserves user selection unless AC power is plugged in / unplugged.
 
 ---
 
@@ -184,8 +207,8 @@ Even under 100% CPU saturation, multi-GB model fine-tuning, or extreme memory pr
    - Configured via `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf`.
    - **Forbids** the Linux kernel from ever evicting or swapping KWin Wayland, libinput, or Plasmashell memory pages.
    - Eliminates page-fault freezes when moving the mouse or typing during high memory load.
-2. **Real-Time Priority Scheduling (`Nice=-11` & `SCHED_RR`)**:
-   - KWin's event loop and render presentation thread are granted real-time priority (`kwin_wayland` at `SCHED_RR` class, wrapper at `Nice=-11`).
+2. **Real-Time Priority Scheduling (`Nice=-11` & Dynamic Root Renicing)**:
+   - Dynamic root-level renicing grants real-time priority to `kwin_wayland` without risking unprivileged user unit exit 211 crashes.
    - Combined with `kernel.sched_wakeup_granularity_ns = 500000`, KWin immediately preempts background batch jobs within 50 microseconds of any hardware input interrupt.
 3. **Zero USB HID Autosuspend (`/etc/udev/rules.d/50-usb-input-no-autosuspend.rules`)**:
    - All USB mice, keyboards, touchpads, and wireless dongles are locked in `power/control=on`.

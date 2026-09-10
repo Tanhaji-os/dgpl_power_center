@@ -20,9 +20,9 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
 |  ┌─────────────────────────────────────────────────────────────────────────────────────┐  |
-|  │          1–10 POWER DIAL, AUTO & THERMAL GUARD (op power / op temp)                 │  |
-|  │  1–10 Precision Dial │ Named Profiles (ac, bat, super, super+) │ Dynamic Auto Mode │  |
-|  │  PCIe ASPM Policy │ Global PCI Runtime PM │ WiFi Power Save │ Tmpfs Reboot Reset   │  |
+|  │          1–10 POWER DIAL, DEFAULT LEVEL 1 & THERMAL GUARD (op power / op temp)      │  |
+|  │  Default Mode (Bat=1, AC=10) │ 1–10 Dial │ On-Demand Dynamic Auto Mode │ Tmpfs Reset│  |
+|  │  PCIe ASPM Policy │ Global PCI Runtime PM │ WiFi Power Save │ Concurrency Mutex     │  |
 |  │  Real-Time Thermals: CPU Tctl/TjMax, iGPU, dGPU, NVMe, DDR5 SPD, Wi-Fi & Battery    │  |
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
@@ -57,7 +57,7 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 | **CPU Core Affinity** | 6 Cores / 12 Threads | Pinned via `--cpuset-cpus="0-7"` |
 | **Disk Storage** | NVMe SSD (512 GiB) | `/save_data` persistent mount, `noatime`, read-only model binds |
 | **Interrupt Distribution** | irqbalance | Hardware IRQs balanced across all 12 threads |
-| **Input Immunity** | KWin / Libinput | `MemoryLow=256M` (Swap-Immune), `Nice=-11`, `SCHED_RR`, sub-ms preemption |
+| **Input Immunity** | KWin / Libinput | `MemoryLow=256M` (Swap-Immune), dynamic root `Nice=-11`, sub-ms preemption |
 
 ---
 
@@ -101,19 +101,19 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 
 ---
 
-## 5. 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
+## 5. 1–10 Calibrated Power Scaling Dial, Default Level 1 & Thermal Guard
 
-- **1–10 Precision Dial (`op power 1..10`)**: Direct level control from Level 1 (Emergency Ultra-Eco <3W) to Level 10 (AC Unleashed 45W).
-- **Named Profiles**:
-  - `ac` (Level 10): 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on, ASPM default.
-  - `bat` (Level 6): Race-to-Sleep dynamic burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
-  - `super` (Level 5): Hardware CPPC `balance_power` with **5-second dynamic turbo burst** on app launch, then instant drop to 1.2 GHz base clocks (<5.5W).
-  - `super+` (Level 3): CPU Boost **Disabled (`boost=0`)** (drops CPU wattage to **<4.0W**), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W.
-- **Auto Mode & Reboot Reset**:
-  - Manual overrides live in RAM `tmpfs` (`/run/op-power-mode`) and auto-reset to `auto` on reboot.
-  - `op power reset` restores auto-tuning immediately.
+- **Default Profile (`op power def` / startup)**:
+  - **On Battery (Without Charger)**: Level 1 (Emergency Ultra-Eco <3.0W, Boost=0, EPP=power, ASPM=powersupersave, dGPU=0W).
+  - **On AC (With Charger)**: Level 10 (AC Unleashed 45W, Boost=1, EPP=performance, dGPU=45W).
+  - **Reboot Resilience**: Resets to Default profile automatically on boot via tmpfs state clearing.
+- **On-Demand Dynamic Auto Scaler (`op power auto`)**:
+  - Dynamically adapts between Level 6 (>80%), Level 5 (31-80%), Level 3 (16-30%), and Level 1 (≤15%) based on battery capacity.
+- **1–10 Precision Dial (`op power 1..10`)**: Direct manual level lock.
 - **Thermal Guard & Telemetry (`op temp` / `op thermal`)**:
   - Live hardware telemetry across CPU (Tctl / TjMax), iGPU, dGPU, NVMe SSD, DDR5 RAM, and Wi-Fi.
-  - Automatic thermal health classification (🟢 Optimal, 🟡 Normal, 🟠 Elevated, 🔴 Throttle Risk).
-- **Temporary Turbo Burst (`op power burst [sec]`)**:
-  - Temporarily elevates any active eco profile for $N$ seconds (default: 5s) before auto-reverting.
+  - Active Emergency Throttle: Automatic boost suppression if CPU exceeds 90°C.
+- **Hardened Edge Case Defenses**:
+  - `flock` concurrency mutex on `/run/op-power.lock`.
+  - Signal trap on `burst` restoring active mode on Ctrl+C.
+  - Safe user-space cgroup drop-ins preventing systemd unit exit 211 crashes.

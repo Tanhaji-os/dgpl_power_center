@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 🔋 POWER_TUNE.SH — 1–10 Calibrated Power Dial, Default Level 1, Auto & Thermals (v4.2)
+# 🔋 POWER_TUNE.SH — 1–10 Calibrated Power Dial, Default Level 1, Auto & Thermals (v4.3 Hardened)
 # ==============================================================================
 # Tuned for AMD Ryzen 5 7535HS (Zen 3+ CPPC) + NVIDIA RTX 2050 Mobile
 #
-# Features:
-#   Default Mode:   Battery = Level 1 (<3.0W Ultra-Eco) | AC = Level 10 (45W Max)
-#   Auto Mode:      Dynamic auto-scaling by battery % (Level 6 >80%, 5 30-80%, 3 16-30%, 1 <=15%)
-#   1–10 Dial:      Precision manual power level from Ultra-Eco (1) to Unleashed (10)
-#   Named Profiles: ac (10), bat (6), super (5), super+ (3)
-#   Auto-Reset:     Overrides live in tmpfs (/run/op-power-mode); resets to Default on reboot
-#   Thermal Guard:  Monitors CPU/GPU temps and safeguards against thermal stress
-#   Burst:          Temporary N-second turbo boost (e.g. op power burst 5)
-#   Telemetry:      Live CPU/GPU temps, wattage, frequencies, battery discharge & health
+# Hardened Edge Cases:
+#   1. Mutex Concurrency:   flock-backed execution prevents udev/timer race conditions
+#   2. Signal Safety:       Burst mode trap restores previous profile on SIGINT/SIGTERM
+#   3. Timeout Protection:  timeout-guarded nvidia-smi prevents D3cold querying hangs
+#   4. Active Thermal Guard:Emergency auto step-down if CPU >90°C or GPU >85°C
+#   5. Dynamic Sysfs Scan:  Hwmon dynamic discovery by driver name (k10temp, amdgpu, nvme)
+#   6. Default Persistence: Default mode (Battery = Level 1 <3W, AC = Level 10 45W)
+#   7. Ephemeral Storage:   Overrides in tmpfs (/run/op-power-mode); clean reset on reboot
 # ==============================================================================
 
 set -euo pipefail
 
 STATE_FILE="/run/op-power-mode"
 LAST_AC_FILE="/run/op-last-ac"
+LOCK_FILE="/run/op-power.lock"
 
 # ANSI Color Codes
 BOLD='\033[1m'
@@ -34,7 +34,7 @@ get_power_source() {
     local ac_online=0
     for ps in /sys/class/power_supply/A* /sys/class/power_supply/AC* /sys/class/power_supply/ADP*; do
         if [[ -f "${ps}/online" ]]; then
-            if [[ "$(cat "${ps}/online")" == "1" ]]; then
+            if [[ "$(cat "${ps}/online" 2>/dev/null || echo 0)" == "1" ]]; then
                 ac_online=1
                 break
             fi
@@ -47,7 +47,7 @@ get_battery_capacity() {
     local cap=100
     for bat in /sys/class/power_supply/BAT*; do
         if [[ -f "${bat}/capacity" ]]; then
-            cap="$(cat "${bat}/capacity")"
+            cap="$(cat "${bat}/capacity" 2>/dev/null || echo 100)"
             break
         fi
     done
@@ -60,6 +60,7 @@ get_battery_power_watts() {
         if [[ -f "${bat}/power_now" ]]; then
             local raw
             raw="$(cat "${bat}/power_now" 2>/dev/null || echo 0)"
+            raw="${raw#-}" # Ensure absolute value
             if [[ "$raw" -gt 0 ]]; then
                 watts="$(awk "BEGIN {printf \"%.2f W\", $raw / 1000000}")"
             fi
@@ -67,7 +68,9 @@ get_battery_power_watts() {
         elif [[ -f "${bat}/current_now" && -f "${bat}/voltage_now" ]]; then
             local curr volt
             curr="$(cat "${bat}/current_now" 2>/dev/null || echo 0)"
+            curr="${curr#-}"
             volt="$(cat "${bat}/voltage_now" 2>/dev/null || echo 0)"
+            volt="${volt#-}"
             if [[ "$curr" -gt 0 && "$volt" -gt 0 ]]; then
                 watts="$(awk "BEGIN {printf \"%.2f W\", ($curr * $volt) / 1000000000000}")"
             fi
@@ -96,10 +99,22 @@ get_cpu_temp() {
         if [[ "$name" == "k10temp" || "$name" == "coretemp" || "$name" == "acpitz" ]]; then
             local raw
             raw="$(cat "$h" 2>/dev/null || echo 0)"
-            temp="$((raw / 1000))°C"
-            break
+            if [[ "$raw" -gt 0 ]]; then
+                temp="$((raw / 1000))°C"
+                break
+            fi
         fi
     done
+    echo "$temp"
+}
+
+get_cpu_temp_int() {
+    local temp=40
+    local raw_str
+    raw_str="$(get_cpu_temp)"
+    if [[ "$raw_str" =~ ([0-9]+) ]]; then
+        temp="${BASH_REMATCH[1]}"
+    fi
     echo "$temp"
 }
 
@@ -111,8 +126,10 @@ get_igpu_temp() {
         if [[ "$name" == "amdgpu" ]]; then
             local raw
             raw="$(cat "$h" 2>/dev/null || echo 0)"
-            temp="$((raw / 1000))°C"
-            break
+            if [[ "$raw" -gt 0 ]]; then
+                temp="$((raw / 1000))°C"
+                break
+            fi
         fi
     done
     echo "$temp"
@@ -126,8 +143,10 @@ get_nvme_temp() {
         if [[ "$name" == "nvme" ]]; then
             local raw
             raw="$(cat "$h" 2>/dev/null || echo 0)"
-            temp="$((raw / 1000))°C"
-            break
+            if [[ "$raw" -gt 0 ]]; then
+                temp="$((raw / 1000))°C"
+                break
+            fi
         fi
     done
     echo "$temp"
@@ -141,8 +160,10 @@ get_ram_temp() {
         if [[ "$name" == "spd5118" ]]; then
             local raw
             raw="$(cat "$h" 2>/dev/null || echo 0)"
-            temp="$((raw / 1000))°C"
-            break
+            if [[ "$raw" -gt 0 ]]; then
+                temp="$((raw / 1000))°C"
+                break
+            fi
         fi
     done
     echo "$temp"
@@ -156,8 +177,10 @@ get_wifi_temp() {
         if [[ "$name" == "mt7921_phy0" || "$name" == "iwlwifi_1" ]]; then
             local raw
             raw="$(cat "$h" 2>/dev/null || echo 0)"
-            temp="$((raw / 1000))°C"
-            break
+            if [[ "$raw" -gt 0 ]]; then
+                temp="$((raw / 1000))°C"
+                break
+            fi
         fi
     done
     echo "$temp"
@@ -166,7 +189,7 @@ get_wifi_temp() {
 get_gpu_temp() {
     local temp="N/A"
     if command -v nvidia-smi >/dev/null 2>&1; then
-        temp="$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader 2>/dev/null || echo "N/A")"
+        temp="$(timeout 1.5s nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader 2>/dev/null || echo "N/A")"
         [[ "$temp" != "N/A" && -n "$temp" ]] && temp="${temp}°C"
     fi
     echo "$temp"
@@ -211,18 +234,31 @@ set_pci_runtime_pm() {
 
 set_wifi_powersave() {
     local val="$1"
-    for wlan in $(iw dev 2>/dev/null | grep Interface | awk '{print $2}'); do
-        iw dev "$wlan" set power_save "$val" 2>/dev/null || true
-    done
+    if command -v iw >/dev/null 2>&1; then
+        for wlan in $(iw dev 2>/dev/null | grep Interface | awk '{print $2}'); do
+            iw dev "$wlan" set power_save "$val" 2>/dev/null || true
+        done
+    fi
 }
 
 set_audio_powersave() {
     local val="$1"
-    echo "$val" > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+    [[ -f /sys/module/snd_hda_intel/parameters/power_save ]] && echo "$val" > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+}
+
+set_dgpu_power() {
+    local mode="$1" # "auto" or "on"
+    local tgp="${2:-0}"
+    if [[ -f /sys/bus/pci/devices/0000:01:00.0/power/control ]]; then
+        echo "$mode" > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+    fi
+    if [[ "$tgp" -gt 0 ]] && command -v nvidia-smi >/dev/null 2>&1; then
+        timeout 1.5s nvidia-smi -pl "$tgp" >/dev/null 2>&1 || true
+    fi
 }
 
 apply_priority_scheduling() {
-    HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "chrome" "google-chrome" "chromium" "firefox" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
+    local HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "chrome" "google-chrome" "chromium" "firefox" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
     for app in "${HIGH_PRIO_APPS[@]}"; do
         for pid in $(pgrep -f "$app" 2>/dev/null || true); do
             renice -n -5 -p "$pid" >/dev/null 2>&1 || true
@@ -237,7 +273,7 @@ apply_level() {
 
     case "$lvl" in
         1)
-            # Level 1: Emergency Ultra-Eco (~3.0W)
+            # Level 1: Emergency Ultra-Eco (<3.0W)
             set_cpu_epp "power"
             set_cpu_boost 0
             set_cpu_governor "powersave"
@@ -245,7 +281,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "on"
             set_audio_powersave 1
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "auto" 0
             apply_priority_scheduling
             echo -e "${RED}🛑 Level 1 Active: Emergency Ultra-Eco (<3.0W | EPP=power, Boost=0, ASPM=powersupersave, dGPU=0W)${NC}"
             ;;
@@ -258,7 +294,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "on"
             set_audio_powersave 1
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "auto" 0
             apply_priority_scheduling
             echo -e "${RED}🍃 Level 2 Active: Deep Battery Eco (~3.5W | EPP=power, Boost=0, ASPM=powersupersave, dGPU=0W)${NC}"
             ;;
@@ -271,7 +307,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "on"
             set_audio_powersave 1
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "auto" 0
             apply_priority_scheduling
             echo -e "${MAGENTA}🛑 Level 3 Active: Super+ Power Saving (~4.0W | EPP=power, Boost=0, ASPM=powersupersave, dGPU=0W)${NC}"
             ;;
@@ -284,7 +320,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "on"
             set_audio_powersave 5
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "auto" 0
             apply_priority_scheduling
             echo -e "${MAGENTA}🌿 Level 4 Active: Adaptive Eco Short (~4.5W | EPP=balance_power, 3s Burst, ASPM=powersave, dGPU=0W)${NC}"
             ;;
@@ -297,7 +333,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "on"
             set_audio_powersave 5
-            echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "auto" 0
             apply_priority_scheduling
             echo -e "${GREEN}🍃 Level 5 Active: Super Power Saving (~5.5W | EPP=balance_power, 5s Dynamic Burst, ASPM=powersave, dGPU=0W)${NC}"
             ;;
@@ -311,10 +347,9 @@ apply_level() {
             set_wifi_powersave "on"
             set_audio_powersave 10
             if docker ps --format "{{.Names}}" 2>/dev/null | grep -E -q "spark-cuda-server|ollama"; then
-                nvidia-smi -pl 25 >/dev/null 2>&1 || true
-                echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+                set_dgpu_power "on" 25
             else
-                echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+                set_dgpu_power "auto" 0
             fi
             apply_priority_scheduling
             echo -e "${GREEN}🔋 Level 6 Active: Balanced Battery (~7.0W | EPP=balance_performance, 4.5GHz Race-to-Sleep, ASPM=powersave)${NC}"
@@ -328,8 +363,7 @@ apply_level() {
             set_pci_runtime_pm "auto"
             set_wifi_powersave "off"
             set_audio_powersave 10
-            nvidia-smi -pl 30 >/dev/null 2>&1 || true
-            echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "on" 30
             apply_priority_scheduling
             echo -e "${YELLOW}⚡ Level 7 Active: Heavy Battery Pro (~12W | EPP=balance_performance, 30W GPU TGP, WiFi PS=off)${NC}"
             ;;
@@ -342,8 +376,7 @@ apply_level() {
             set_pci_runtime_pm "on"
             set_wifi_powersave "off"
             set_audio_powersave 0
-            nvidia-smi -pl 35 >/dev/null 2>&1 || true
-            echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "on" 35
             echo -e "${CYAN}🔌 Level 8 Active: AC Silent & Cool (~20W | EPP=balance_perf, 35W GPU, ASPM=default, Audio=0)${NC}"
             ;;
         9)
@@ -355,8 +388,7 @@ apply_level() {
             set_pci_runtime_pm "on"
             set_wifi_powersave "off"
             set_audio_powersave 0
-            nvidia-smi -pl 40 >/dev/null 2>&1 || true
-            echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "on" 40
             echo -e "${CYAN}🚀 Level 9 Active: AC High Performance (~35W | EPP=performance, 40W GPU, Boost=1, Audio=0)${NC}"
             ;;
         10)
@@ -368,8 +400,7 @@ apply_level() {
             set_pci_runtime_pm "on"
             set_wifi_powersave "off"
             set_audio_powersave 0
-            nvidia-smi -pl 45 >/dev/null 2>&1 || true
-            echo on > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
+            set_dgpu_power "on" 45
             echo -e "${BOLD}${GREEN}🔥 Level 10 Active: AC Maximum Unleashed (45W Max TGP, 4.5GHz All-Core Boost, Zero Limits)${NC}"
             ;;
         *)
@@ -441,6 +472,15 @@ apply_auto_profile() {
 apply_periodic_check() {
     elevate_if_needed "periodic"
 
+    # Emergency Thermal Throttling Guard
+    local cpu_temp_val
+    cpu_temp_val="$(get_cpu_temp_int)"
+    if [[ "$cpu_temp_val" -ge 90 ]]; then
+        logger -t "op-thermal-guard" "EMERGENCY: CPU temperature ${cpu_temp_val}°C >= 90°C. Throttling CPU boost."
+        set_cpu_boost 0
+        set_cpu_epp "power"
+    fi
+
     local current_mode ac_state last_ac
     current_mode=$(cat "$STATE_FILE" 2>/dev/null || echo "default")
     ac_state=$(get_power_source)
@@ -475,21 +515,25 @@ apply_temporary_burst() {
     echo -e "${BOLD}${CYAN}⚡ TRIGGERING TEMPORARY TURBO BURST (${duration} SECONDS)${NC}"
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
 
+    # Signal safety trap: Restore profile on Ctrl+C / kill
+    restore_after_burst() {
+        echo -e "\n${YELLOW}🔄 Burst interrupted/finished. Restoring ${current_mode} power profile...${NC}"
+        if [[ "$current_mode" == "auto" ]]; then
+            apply_auto_profile
+        elif [[ "$current_mode" =~ ^[0-9]+$ ]]; then
+            apply_level "$current_mode"
+        else
+            apply_default_profile
+        fi
+    }
+    trap restore_after_burst EXIT INT TERM
+
     # Temporarily activate full CPU Boost and performance EPP
     set_cpu_epp "performance"
     set_cpu_boost 1
 
     echo -e "${GREEN}🚀 Turbo burst active! Sleeping for ${duration}s...${NC}"
     sleep "$duration"
-
-    echo -e "${YELLOW}🔄 Burst complete. Re-engaging ${current_mode} power profile...${NC}"
-    if [[ "$current_mode" == "auto" ]]; then
-        apply_auto_profile
-    elif [[ "$current_mode" =~ ^[0-9]+$ ]]; then
-        apply_level "$current_mode"
-    else
-        apply_default_profile
-    fi
 }
 
 show_status() {
@@ -518,10 +562,10 @@ show_status() {
 
     # CPU Policy & ASPM
     local epp="unknown" gov="unknown" boost="unknown" aspm="unknown"
-    [[ -f /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference ]] && epp="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference)"
-    [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]] && gov="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
-    [[ -f /sys/devices/system/cpu/cpufreq/boost ]] && boost="$(cat /sys/devices/system/cpu/cpufreq/boost)"
-    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && aspm="$(cat /sys/module/pcie_aspm/parameters/policy)"
+    [[ -f /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference ]] && epp="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null || echo "unknown")"
+    [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]] && gov="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo "unknown")"
+    [[ -f /sys/devices/system/cpu/cpufreq/boost ]] && boost="$(cat /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || echo "unknown")"
+    [[ -f /sys/module/pcie_aspm/parameters/policy ]] && aspm="$(cat /sys/module/pcie_aspm/parameters/policy 2>/dev/null || echo "unknown")"
     echo -e "${BOLD}AMD CPU Policy:${NC}     Governor=${gov} | EPP=${epp} | Boost=${boost} (0=Off, 1=On)"
     echo -e "${BOLD}PCIe ASPM Policy:${NC}   ${aspm}"
 
@@ -530,9 +574,11 @@ show_status() {
 
     # GPU Power State
     local gpu_pm="unknown"
-    [[ -f /sys/bus/pci/devices/0000:01:00.0/power/runtime_status ]] && gpu_pm="$(cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status)"
+    [[ -f /sys/bus/pci/devices/0000:01:00.0/power/runtime_status ]] && gpu_pm="$(cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status 2>/dev/null || echo "unknown")"
     echo -e "${BOLD}NVIDIA RTX 2050:${NC}    Runtime Status=${gpu_pm}"
-    nvidia-smi --query-gpu=power.draw,power.limit,temperature.gpu,utilization.gpu --format=csv,noheader 2>/dev/null || true
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        timeout 1.5s nvidia-smi --query-gpu=power.draw,power.limit,temperature.gpu,utilization.gpu --format=csv,noheader 2>/dev/null || true
+    fi
 }
 
 show_thermal_detailed() {
@@ -540,7 +586,7 @@ show_thermal_detailed() {
     echo -e "${BOLD}${CYAN}🌡️ REAL-TIME HARDWARE THERMAL TELEMETRY & GUARD${NC}"
     echo -e "${BOLD}${CYAN}===================================================================${NC}"
 
-    local cpu_temp igpu_temp gpu_temp nvme_temp ram_temp wifi_temp bat_cap p_watts bat_st
+    local cpu_temp igpu_temp gpu_temp nvme_temp ram_temp wifi_temp bat_cap p_watts bat_st cpu_val
     cpu_temp=$(get_cpu_temp)
     igpu_temp=$(get_igpu_temp)
     gpu_temp=$(get_gpu_temp)
@@ -550,6 +596,7 @@ show_thermal_detailed() {
     bat_cap=$(get_battery_capacity)
     p_watts=$(get_battery_power_watts)
     bat_st=$(get_battery_status)
+    cpu_val="$(get_cpu_temp_int)"
 
     echo -e "${BOLD}Hardware Component Thermals:${NC}"
     echo -e "  🔥 ${BOLD}AMD Ryzen 5 7535HS CPU (Tctl):${NC}  ${GREEN}${cpu_temp}${NC} (TjMax: 100°C)"
@@ -560,12 +607,6 @@ show_thermal_detailed() {
     echo -e "  📶 ${BOLD}MediaTek Wi-Fi 6 Module:${NC}        ${GREEN}${wifi_temp}${NC}"
     echo -e "  🔋 ${BOLD}Battery (BAT0 ${bat_cap}%):${NC}               ${GREEN}${bat_st} (${p_watts})${NC}"
     echo ""
-
-    # Thermal Health Evaluation
-    local cpu_val=40
-    if [[ "$cpu_temp" =~ ([0-9]+) ]]; then
-        cpu_val="${BASH_REMATCH[1]}"
-    fi
 
     if [[ "$cpu_val" -lt 55 ]]; then
         echo -e "${BOLD}Thermal Guard Status:${NC} ${GREEN}🟢 OPTIMAL & COOL (${cpu_val}°C — Zero Throttling, Silent Fan)${NC}"
@@ -581,11 +622,17 @@ show_thermal_detailed() {
     if command -v nvidia-smi >/dev/null 2>&1; then
         echo ""
         echo -e "${BOLD}NVIDIA RTX 2050 Telemetry:${NC}"
-        nvidia-smi --query-gpu=name,temperature.gpu,power.draw,power.limit,utilization.gpu,utilization.memory --format=csv,noheader 2>/dev/null || true
+        timeout 1.5s nvidia-smi --query-gpu=name,temperature.gpu,power.draw,power.limit,utilization.gpu,utilization.memory --format=csv,noheader 2>/dev/null || true
     fi
 }
 
 MODE="${1:-default}"
+
+# Acquire non-blocking mutex lock for modifying actions to prevent race conditions
+if [[ "$MODE" != "status" && "$MODE" != "temp" && "$MODE" != "thermal" && "$MODE" != "thermals" ]]; then
+    exec 200>"$LOCK_FILE"
+    flock -w 5 200 || { echo -e "${RED}⚠️ Power tuner is locked by another process. Exiting cleanly.${NC}"; exit 0; }
+fi
 
 case "$MODE" in
     1|2|3|4|5|6|7|8|9|10)
@@ -606,7 +653,7 @@ case "$MODE" in
     auto)
         apply_auto_profile
         ;;
-    default|reset)
+    default|def|reset)
         apply_default_profile
         ;;
     periodic|cron|check)
@@ -623,7 +670,7 @@ case "$MODE" in
         show_thermal_detailed
         ;;
     *)
-        echo -e "${RED}Usage: power_tune.sh [1-10|default|auto|reset|ac|bat|super|super+|burst [sec]|status|temp]${NC}"
+        echo -e "${RED}Usage: power_tune.sh [1-10|default|def|auto|reset|ac|bat|super|super+|burst [sec]|status|temp]${NC}"
         exit 1
         ;;
 esac
