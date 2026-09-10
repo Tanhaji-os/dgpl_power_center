@@ -1,6 +1,6 @@
 # 🚀 op_llm_run: Optimal Local LLM & Autonomous Agent Stack
 
-An engineered, high-throughput local LLM execution engine and agent orchestration stack optimized for consumer GPUs (**NVIDIA RTX 2050 4GB VRAM**) with zero cloud dependencies. Includes a full-stack **Mac-smooth workstation optimizer** for zero-lag desktop responsiveness on 8GB RAM.
+An engineered, high-throughput local LLM execution engine and agent orchestration stack optimized for consumer GPUs (**NVIDIA RTX 2050 4GB VRAM**) with zero cloud dependencies. Includes a full-stack **Mac-smooth workstation optimizer** with a **1–10 Calibrated Power Scaling Dial**, **Thermal Guard**, and **reboot auto-reset** for zero-lag desktop responsiveness on 8GB RAM.
 
 ---
 
@@ -15,7 +15,7 @@ An engineered, high-throughput local LLM execution engine and agent orchestratio
   - **`orchestrator/switch_gpu_mode.sh`**: Single-command VRAM mode switcher (Dedicated Spark, Dedicated Ollama, Hybrid Split VRAM).
 - **Mac-Smooth Workstation Optimizer**:
   - **`orchestrator/system_tune.sh`**: Kernel sysctl, ZRAM, THP, zswap elimination, priority scheduling, and systemd-oomd anti-freeze.
-  - **`orchestrator/power_tune.sh`**: Dynamic AC/Battery power profile switching with GPU D3cold, audio pop fix, and Race-to-Sleep CPPC.
+  - **`orchestrator/power_tune.sh`**: 1–10 Calibrated Power Scaling Dial, Named Profiles (`ac`, `bat`, `super`, `super+`), Thermal Guard telemetry, and tmpfs reboot auto-reset.
 - **Strict Resource Boundaries**:
   - Hard-capped host RAM at **1 GB max (`--memory="1g"`)** per container.
   - Pinned 8 CPU cores (`--cpuset-cpus="0-7"`).
@@ -28,7 +28,7 @@ An engineered, high-throughput local LLM execution engine and agent orchestratio
 ```
 op_llm_run/
 ├── README.md                      # Master documentation & quickstart
-├── op.sh                          # 👑 Unified CLI control tool (symlinked to /home/vikas/.local/bin/op)
+├── op.sh                          # 👑 Unified CLI control tool (symlinked to /usr/local/bin/op)
 ├── .gitignore                     # Git ignore rules for models, weights, env
 ├── agents/
 │   └── hermes-agent/
@@ -42,10 +42,10 @@ op_llm_run/
 │       └── run_ollama_gpu.sh      # Ollama Fleet GPU runner (Port 11434)
 ├── orchestrator/
 │   ├── system_tune.sh             # Mac-smooth kernel/memory/priority optimizer
-│   ├── power_tune.sh              # Dynamic AC vs Battery power profile switcher
+│   ├── power_tune.sh              # 1–10 Power Dial, named profiles, auto & thermals
 │   ├── switch_gpu_mode.sh         # Interactive GPU mode & VRAM orchestrator
 │   ├── stop_all.sh                # Graceful container shutdown & VRAM reclaim
-│   └── status.sh                  # Live GPU & container telemetry
+│   └── status.sh                  # Live GPU, telemetry & container reporter
 ├── configs/
 │   ├── hermes_config.yaml         # Multi-provider Hermes configuration
 │   └── hermes.env.example         # Environment template
@@ -53,7 +53,7 @@ op_llm_run/
 │   ├── benchmark_spark.py         # Automated inference benchmarking tool
 │   └── *.json                     # Verified benchmark results (Spark, Gemma 4, DGPL)
 └── docs/
-    ├── SYSTEM_OPTIMIZATION.md     # 🧠 Comprehensive workstation tuning reference (NEW)
+    ├── SYSTEM_OPTIMIZATION.md     # 🧠 Comprehensive workstation tuning reference
     ├── ARCHITECTURE.md            # Hardware topology & memory layout
     ├── VRAM_MANAGEMENT_POSTMORTEM.md # 4GB VRAM allocation analysis & post-mortem
     ├── BENCHMARK_ANALYSIS.md      # Performance benchmarks on RTX 2050
@@ -65,11 +65,28 @@ op_llm_run/
 
 ## 👑 Master CLI: `op`
 
-The unified control tool for both system optimization and local LLM orchestration:
+The unified control tool for system optimization, power tuning, thermals, and local LLM orchestration:
 
 ```bash
 # Apply Mac-smooth 60 FPS desktop tuning & zero-thrash ZRAM (8GB)
 op tune
+
+# Show real-time hardware thermals (CPU Tctl, iGPU, dGPU, NVMe, DDR5 RAM, Wi-Fi & TjMax headroom)
+op temp
+
+# Show real-time CPU, GPU VRAM, RAM, ZRAM, Power Dial & container health
+op status
+
+# 1–10 Calibrated Power Scaling Dial
+op power 1..10       # Level 1 (Ultra-Eco <3W) to Level 10 (Max Unleashed 45W)
+op power ac          # Level 10: AC full-power profile (45W GPU, Max Boost)
+op power bat         # Level 6: Battery balanced profile (>80% Race-to-Sleep)
+op power super       # Level 5: Super Power Saving profile (30-80% / 5s burst)
+op power super+      # Level 3: Super+ Ultra Eco profile (<30% / <3.5W)
+op power auto        # Auto-tune by charger & battery capacity (auto-resets on reboot)
+op power reset       # Reset power profile to dynamic auto mode
+op power burst [sec] # Trigger temporary turbo boost (default: 5 seconds)
+op power status      # Show live power source, battery discharge wattage & CPU EPP
 
 # Start Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
 op start spark
@@ -79,9 +96,6 @@ op start ollama
 
 # Stop all LLM containers & reclaim 100% GPU VRAM + host RAM for pure workstation use
 op stop
-
-# Show real-time CPU, GPU VRAM, RAM, ZRAM & container health
-op status
 
 # Interactive GPU mode switcher
 op switch
@@ -94,15 +108,6 @@ op cli
 
 # Run automated Spark benchmark suite
 op benchmark
-
-# Power Management: Switch to AC Full-Power Profile (45W GPU, Max Boost)
-op power ac
-
-# Power Management: Switch to Battery Zero-Lag Efficiency Profile (Race-to-Sleep, D3cold GPU)
-op power bat
-
-# Power Management: Live Power & Battery Telemetry
-op power status
 ```
 
 ---
@@ -123,6 +128,10 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 - **CPU & I/O Priority Scheduling**:
   - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `dolphin`) → `nice -n -5`, best-effort IO.
   - Background LLMs and Docker containers → `nice -n 10`, idle IO.
+- **Input Immunity & Swap Exclusion**:
+  - `MemoryLow=256M` for `kwin_wayland` and `MemoryLow=128M` for `plasmashell` prevents kernel page eviction under load.
+  - `kernel.sched_wakeup_granularity_ns = 500000` (0.5ms preemption) for instant input responsiveness.
+  - USB HID autosuspend permanently disabled for zero mouse/keyboard wakeup lag.
 - **irqbalance**: Distributes hardware interrupts across all 12 threads (prevents CPU 0 bottleneck).
 - **systemd-oomd**: Userspace anti-freeze watchdog.
 - **Font Rendering**: Subpixel RGB + hintslight for Mac-quality crisp text.
@@ -133,34 +142,30 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 
 ---
 
-## 🔋 4-Tier Dynamic Power & Super+ Burst Architecture
+## 🔋 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
 
-- **Tier 1: ⚡ AC Full-Power Performance (`op power ac`)**:
-  - Full CPU throughput with boost and `performance` EPP on all 12 threads.
-  - Maximum 45W NVIDIA RTX 2050 GPU TGP.
-  - Audio `power_save=0` — zero pops/clicks on audio resume.
-- **Tier 2: 🔋 Battery Balanced Profile (>80% Capacity) (`op power bat`)**:
-  - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps instantly, then drops to 400 MHz idle C6 state.
-  - **PCIe ASPM Bus Power Saving (`powersave`)**: Forces motherboard PCIe links and NVMe into low-power L1 states (saves ~1.2W).
-  - **Global PCI Runtime PM & WiFi Power Save**: Unused PCI devices auto-suspend; dynamic WiFi radio power save (saves ~1.2W).
-  - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 suspends to 0W when no LLMs are running; AMD Radeon 660M iGPU (~1.5W) drives desktop.
-  - Audio `power_save=10` — 10-second timeout.
-- **Tier 3: 🍃 Under 80% Super Power Saving Mode (30%–80%) (`op power super`)**:
-  - **AMD EPP (`amd_pstate_epp=balance_power`)**: Hardware CPPC energy-saving curve.
-  - **⚡ 5-Second Dynamic Burst**: CPU provides a temporary **5-second turbo burst to 4.2 GHz** on app launch, then immediately drops to **1.2 GHz base clocks (<4.5W)**.
-  - **PCIe ASPM (`powersave`) & WiFi Power Save**: Active.
-  - **Strict dGPU D3cold (0W)** & Audio `power_save=5`.
-- **Tier 4: 🛑 Under 30% Super+ Ultra Eco Mode (`op power super+`)**:
-  - **AMD EPP (`amd_pstate_epp=power`)**: Maximum strict energy-conservation CPPC curve.
-  - **CPU Boost Disabled (`boost=0`)**: Hard frequency cap at base clock, dropping total CPU wattage from 25W+ to **<3.5W**.
-  - **Deep PCIe ASPM (`powersupersave`)**: Deepest L1.2 sub-states for maximum platform endurance.
-  - **Strict dGPU D3cold (0W)** & audio instant DAC sleep (`power_save=1`).
-  - **Desktop Fluidity Retained**: `nice -5` on compositor guarantees 60 FPS smooth browsing at ultra-low wattage.
-- **⚡ On-Demand Turbo Burst (`op power burst [seconds]`)**:
-  - Temporarily activates full turbo performance boost for $N$ seconds (default: 5s) before auto-reverting to the active tier.
-- **Automated Switching**:
-  - **Udev Rule (`/etc/udev/rules.d/99-power-switch.rules`)**: Automatically applies optimal profile on AC plug/unplug.
-  - **Systemd Timer (`op-power-auto.timer`)**: Evaluates battery capacity every 2 minutes and auto-switches between Tier 2, Tier 3, and Tier 4 seamlessly.
+```
+                       1–10 POWER SCALING DIAL MATRIX & CALIBRATED POWER CURVES
+ ┌───────┬──────────────────────┬─────────────┬───────────┬─────────────┬──────────────┬──────────────┬───────────────┐
+ │ Level │ Name / Profile       │ Target Pwr  │ AMD EPP   │ CPU Boost   │ PCIe ASPM    │ dGPU TGP     │ Auto-Trigger  │
+ ├───────┼──────────────────────┼─────────────┼───────────┼─────────────┼──────────────┼──────────────┼───────────────┤
+ │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery ≤ 15% │
+ │   2   │ Deep Battery Eco     │ ~ 3.5 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Manual Dial   │
+ │   3   │ Super+ Eco (super+)  │ ~ 4.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery 16–30%│
+ │   4   │ Adaptive Eco Short   │ ~ 4.5 W     │ bal_power │ 1 (3s burst)│ powersave    │ 0W (D3cold)  │ Manual Dial   │
+ │   5   │ Super Eco (super)    │ ~ 5.5 W     │ bal_power │ 1 (5s burst)│ powersave    │ 0W (D3cold)  │ Battery 31–80%│
+ │   6   │ Balanced Bat (bat)   │ ~ 7.0 W     │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 0W (D3cold)  │ Battery > 80% │
+ │   7   │ Heavy Battery Pro    │ ~ 12.0 W    │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 30W TGP      │ Manual Dial   │
+ │   8   │ AC Silent & Cool     │ ~ 20.0 W    │ bal_perf  │ 1 (4.5GHz)  │ default      │ 35W TGP      │ Manual Dial   │
+ │   9   │ AC High Performance  │ ~ 35.0 W    │ perf      │ 1 (4.5GHz)  │ default      │ 40W TGP      │ Manual Dial   │
+ │  10   │ AC Unleashed (ac)    │ ~ 45.0 W    │ perf      │ 1 (Max)     │ default      │ 45W Max TGP  │ AC Plugged In │
+ └───────┴──────────────────────┴─────────────┴───────────┴─────────────┴──────────────┴──────────────┴───────────────┘
+```
+
+- **Reboot Auto-Reset (`/run/op-power-mode`)**: Manual power levels live in ephemeral tmpfs and automatically reset to intelligent `auto` on reboot.
+- **Thermal Guard (`op temp`)**: Live multi-sensor tracking for CPU package, iGPU, dGPU, NVMe SSD, DDR5 RAM, and Wi-Fi.
+- **Dynamic 5s Burst (`op power burst [sec]`)**: Temporary boost for compilation or instant app launches.
+- **Autonomous Sync**: `op-power-auto.timer` updates battery curves every 2 minutes without user intervention.
 
 ---
 
@@ -189,26 +194,19 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 
 ## 🚀 Quickstart
 
-### 1. Unified Control
 ```bash
-./op.sh tune
-./op.sh start spark
-```
+# 1. Optimize workstation & verify thermals
+op tune
+op temp
 
-### 2. Manual Orchestration
-```bash
-bash orchestrator/switch_gpu_mode.sh
-```
+# 2. Check live power dial & telemetry
+op power status
 
-### 3. Live Status & Telemetry
-```bash
-./op.sh status
-./op.sh power status
-```
+# 3. Launch local LLM engine & dashboard
+op start spark
 
-### 4. Stop All Services
-```bash
-./op.sh stop
+# 4. Stop all services & reclaim 100% VRAM
+op stop
 ```
 
 ---

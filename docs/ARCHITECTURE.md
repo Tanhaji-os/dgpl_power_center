@@ -20,9 +20,10 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
 |  ┌─────────────────────────────────────────────────────────────────────────────────────┐  |
-|  │                 3-TIER DYNAMIC POWER LAYER (op power ac|bat|super|auto)             │  |
-|  │  Tier 1 (AC 45W) │ Tier 2 (Bat >30% ASPM/Race-to-Sleep) │ Tier 3 (Super Eco <5W)  │  |
-|  │  PCIe ASPM Policy │ Global PCI Runtime PM │ WiFi Power Save │ Udev & Systemd Auto   │  |
+|  │          1–10 POWER DIAL, AUTO & THERMAL GUARD (op power / op temp)                 │  |
+|  │  1–10 Precision Dial │ Named Profiles (ac, bat, super, super+) │ Dynamic Auto Mode │  |
+|  │  PCIe ASPM Policy │ Global PCI Runtime PM │ WiFi Power Save │ Tmpfs Reboot Reset   │  |
+|  │  Real-Time Thermals: CPU Tctl/TjMax, iGPU, dGPU, NVMe, DDR5 SPD, Wi-Fi & Battery    │  |
 |  └─────────────────────────────────────────────────────────────────────────────────────┘  |
 |                                                                                           |
 |  +---------------------------+    +---------------------------+    +---------------+      |
@@ -100,10 +101,19 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 
 ---
 
-## 5. 4-Tier Dynamic Power & Super+ Burst Architecture
+## 5. 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
 
-- **Tier 1 (AC Full-Power)**: 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on, ASPM default.
-- **Tier 2 (Battery Balanced >80%)**: Race-to-Sleep dynamic burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
-- **Tier 3 (Super Power Saving 30%–80%)**: Hardware CPPC `balance_power` with **5-second dynamic turbo burst** on app launch, then instant drop to 1.2 GHz base clocks (<4.5W).
-- **Tier 4 (Super+ Ultra Eco <30%)**: CPU Boost **Disabled (`boost=0`)** (drops CPU wattage to **<3.5W**), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W, audio instant sleep.
-- **Temporary Turbo Burst (`op power burst [sec]`)**: Temporarily elevates any active eco profile for $N$ seconds (default: 5s) before auto-reverting.
+- **1–10 Precision Dial (`op power 1..10`)**: Direct level control from Level 1 (Emergency Ultra-Eco <3W) to Level 10 (AC Unleashed 45W).
+- **Named Profiles**:
+  - `ac` (Level 10): 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on, ASPM default.
+  - `bat` (Level 6): Race-to-Sleep dynamic burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
+  - `super` (Level 5): Hardware CPPC `balance_power` with **5-second dynamic turbo burst** on app launch, then instant drop to 1.2 GHz base clocks (<5.5W).
+  - `super+` (Level 3): CPU Boost **Disabled (`boost=0`)** (drops CPU wattage to **<4.0W**), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W.
+- **Auto Mode & Reboot Reset**:
+  - Manual overrides live in RAM `tmpfs` (`/run/op-power-mode`) and auto-reset to `auto` on reboot.
+  - `op power reset` restores auto-tuning immediately.
+- **Thermal Guard & Telemetry (`op temp` / `op thermal`)**:
+  - Live hardware telemetry across CPU (Tctl / TjMax), iGPU, dGPU, NVMe SSD, DDR5 RAM, and Wi-Fi.
+  - Automatic thermal health classification (🟢 Optimal, 🟡 Normal, 🟠 Elevated, 🔴 Throttle Risk).
+- **Temporary Turbo Burst (`op power burst [sec]`)**:
+  - Temporarily elevates any active eco profile for $N$ seconds (default: 5s) before auto-reverting.

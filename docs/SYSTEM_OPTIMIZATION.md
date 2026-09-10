@@ -13,7 +13,7 @@
 2. [Kernel Sysctl Tuning](#2-kernel-sysctl-tuning)
 3. [Filesystem Mount Optimization](#3-filesystem-mount-optimization)
 4. [Process Priority Scheduling](#4-process-priority-scheduling)
-5. [Power Management (AC vs Battery)](#5-power-management-ac-vs-battery)
+5. [1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard](#5-110-calibrated-power-scaling-dial-auto--thermal-guard)
 6. [GPU Power Management](#6-gpu-power-management)
 7. [Display Server & Compositor](#7-display-server--compositor)
 8. [Browser & Electron Optimization](#8-browser--electron-optimization)
@@ -107,77 +107,60 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 
 ---
 
-## 5. 4-Tier Dynamic Power & Super+ Burst Architecture
+## 5. 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
+
+The power subsystem combines **named ergonomic profiles**, a **1–10 calibrated power scaling dial**, and **real-time thermal telemetry with reboot auto-reset**:
 
 ```
-                               4-TIER DYNAMIC POWER & BURST MATRIX
- ┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐
- │   Tier 1: 🔌 AC Profile   │  │   Tier 2: 🔋 Battery      │  │ Tier 3: 🍃 Super Eco      │  │ Tier 4: 🛑 Super+ Eco     │
- │       (Plugged In)        │  │       (> 80% Capacity)    │  │       (30% – 80% Capacity)│  │       (< 30% Capacity)    │
- ├───────────────────────────┤  ├───────────────────────────┤  ├───────────────────────────┤  ├───────────────────────────┤
- │• AMD EPP = performance    │  │• AMD EPP = balance_perf   │  │• AMD EPP = balance_power  │  │• AMD EPP = power (Strict) │
- │• Boost = 1 (Full 4.5GHz)  │  │• Boost = 1 (Continuous)   │  │• ⚡ 5-Sec Dynamic Burst    │  │• Boost = 0 (DISABLED)     │
- │• GPU = Max 45W TGP        │  │• ASPM = powersave         │  │  (App launch par 5s burst,│  │• ASPM = powersupersave    │
- │• Audio = Always-on (0)    │  │• GPU = D3cold (0W)        │  │   then instant <4.5W drop)│  │• CPU wattage: <3.5W Total │
- │• Max throughput           │  │• Audio = 10s timeout      │  │• ASPM = powersave         │  │• GPU = Strict D3cold (0W) │
- └───────────────────────────┘  └───────────────────────────┘  └───────────────────────────┘  └───────────────────────────┘
+                       1–10 POWER SCALING DIAL MATRIX & CALIBRATED POWER CURVES
+ ┌───────┬──────────────────────┬─────────────┬───────────┬─────────────┬──────────────┬──────────────┬───────────────┐
+ │ Level │ Name / Profile       │ Target Pwr  │ AMD EPP   │ CPU Boost   │ PCIe ASPM    │ dGPU TGP     │ Auto-Trigger  │
+ ├───────┼──────────────────────┼─────────────┼───────────┼─────────────┼──────────────┼──────────────┼───────────────┤
+ │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery ≤ 15% │
+ │   2   │ Deep Battery Eco     │ ~ 3.5 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Manual Dial   │
+ │   3   │ Super+ Eco (super+)  │ ~ 4.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery 16–30%│
+ │   4   │ Adaptive Eco Short   │ ~ 4.5 W     │ bal_power │ 1 (3s burst)│ powersave    │ 0W (D3cold)  │ Manual Dial   │
+ │   5   │ Super Eco (super)    │ ~ 5.5 W     │ bal_power │ 1 (5s burst)│ powersave    │ 0W (D3cold)  │ Battery 31–80%│
+ │   6   │ Balanced Bat (bat)   │ ~ 7.0 W     │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 0W (D3cold)  │ Battery > 80% │
+ │   7   │ Heavy Battery Pro    │ ~ 12.0 W    │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 30W TGP      │ Manual Dial   │
+ │   8   │ AC Silent & Cool     │ ~ 20.0 W    │ bal_perf  │ 1 (4.5GHz)  │ default      │ 35W TGP      │ Manual Dial   │
+ │   9   │ AC High Performance  │ ~ 35.0 W    │ perf      │ 1 (4.5GHz)  │ default      │ 40W TGP      │ Manual Dial   │
+ │  10   │ AC Unleashed (ac)    │ ~ 45.0 W    │ perf      │ 1 (Max)     │ default      │ 45W Max TGP  │ AC Plugged In │
+ └───────┴──────────────────────┴─────────────┴───────────┴─────────────┴──────────────┴──────────────┴───────────────┘
 ```
 
-### Tier 1: ⚡ AC Full-Power Performance (`op power ac`)
-- **Trigger**: AC charger plugged in (`online=1`).
-- **AMD EPP**: `performance` — full 4.5 GHz boost on all 12 threads.
-- **CPU Governor**: `performance`.
-- **CPU Boost**: Enabled (`1`).
-- **NVIDIA GPU**: Full 45W TGP, `power/control=on` (maximum compute for model training, inference, and compilation).
-- **Audio**: `power_save=0` (zero pops/clicks on audio resume).
+### Key Capabilities
 
-### Tier 2: 🔋 Battery Balanced Profile (>80% Capacity) (`op power bat`)
-- **Trigger**: Discharging on battery with capacity $>80\%$.
-- **AMD EPP**: `balance_performance` — "Race-to-Sleep" dynamic burst at 4.5 GHz for instant app launches, then immediate drop to 400 MHz C6 deep idle.
-- **CPU Governor**: `powersave` (CPPC dynamic frequency scaling).
-- **CPU Boost**: Enabled (`1`) — prevents "Not Responding" UI freezes on app startup.
-- **PCIe ASPM Policy**: `powersave` — forces motherboard PCIe links, NVMe, and bridge lanes into L1/L1.1 low-power states (saves ~1.2W).
-- **PCI Runtime PM**: `auto` on all peripheral controllers (saves ~0.8W).
-- **WiFi Power Saving**: Enabled (`iw dev wlo1 set power_save on`) — dynamic radio sleep during idle periods (saves ~0.4W).
-- **NVIDIA GPU**: D3cold (0W) when no LLM active; capped to 30W if local LLM is running.
-- **Audio**: `power_save=10` (10-second timeout).
+1. **Auto-Reset on Restart (`/run/op-power-mode`)**:
+   - Any manual dial selection (`op power 1..10`, `op power 7`, etc.) lives strictly in RAM-backed `tmpfs` (`/run/op-power-mode`).
+   - On system restart/reboot, `/run` is wiped clean, ensuring the laptop always boots into intelligent `auto` mode without manual intervention or stale locks.
+   - Manual reset is also available anytime via `op power reset` or `op power auto`.
 
-### Tier 3: 🍃 Under 80% Super Power Saving Mode (30%–80%) (`op power super`)
-- **Trigger**: Discharging on battery with capacity between $30\%$ and $80\%$.
-- **AMD EPP**: `balance_power` — Hardware CPPC energy-saving curve.
-- **Dynamic 5-Second Burst**: On app launch or user interaction, the CPU provides a temporary **5-second turbo burst to 4.2 GHz** for instant window initialization, then immediately drops to **1.2 GHz base clocks (<4.5W)**.
-- **CPU Governor**: `powersave`.
-- **PCIe ASPM Policy**: `powersave`.
-- **PCI Runtime PM**: `auto` on all peripheral controllers.
-- **WiFi Power Saving**: Enabled (`power_save on`).
-- **NVIDIA GPU**: **Strict D3cold (0W)**.
-- **Audio**: `power_save=5` (5-second timeout).
+2. **Thermal Guard & Component Telemetry (`op temp` / `op thermal`)**:
+   - Real-time hardware temperature sensors:
+     - **CPU (Tctl)**: AMD Ryzen 5 7535HS package temperature via `k10temp` (TjMax: 100°C, thermal headroom calculation).
+     - **iGPU (Edge)**: AMD Radeon 680M edge sensor.
+     - **dGPU (Die)**: NVIDIA GeForce RTX 2050 Mobile temperature, power draw (W), and PCIe runtime status (`suspended` / `active`).
+     - **NVMe SSD**: Storage temperature across Composite, Sensor 1, and Sensor 2.
+     - **DDR5 RAM**: Memory module temperature via `spd5118` SPD sensor.
+     - **Wi-Fi 6**: MediaTek MT7921 temperature sensor.
+     - **Battery (BAT0)**: Live capacity, charge status, discharge wattage in Watts, and health.
+   - **Thermal Status Guard**: Automatically classifies health (🟢 Optimal <55°C, 🟡 Normal 55–75°C, 🟠 Elevated 75–85°C, 🔴 Throttle Risk >85°C).
 
-### Tier 4: 🛑 Under 30% Super+ Ultra Eco Mode (`op power super+`)
-- **Trigger**: Discharging on battery with capacity $\le 30\%$ (auto-triggered by `op-power-auto.timer` & udev).
-- **AMD EPP**: `power` — maximum strict energy-conservation CPPC curve.
-- **CPU Boost**: **Disabled (`0`)** — hard frequency cap at base clock, dropping total CPU wattage from 25W+ to **<3.5W**.
-- **CPU Governor**: `powersave`.
-- **PCIe ASPM Policy**: `powersupersave` — deepest L1.2 sub-states.
-- **PCI Runtime PM**: `auto` on all peripheral controllers.
-- **WiFi Power Saving**: Enabled (`power_save on`).
-- **NVIDIA GPU**: **Strict D3cold (0W)**.
-- **Audio**: `power_save=1` (aggressive instant power-down of audio DAC).
-- **Interactive Fluidity**: Retained via `nice -5` on compositor and desktop apps (smooth 60 FPS without high clock energy consumption).
+3. **On-Demand Turbo Burst (`op power burst [seconds]`)**:
+   - Temporarily boosts CPU to full 4.5 GHz boost and performance EPP for $N$ seconds (default: 5s) for instant compile/app launch bursts, then smoothly returns to the background battery profile.
 
-### ⚡ On-Demand Temporary Turbo Burst (`op power burst [seconds]`)
-- Allows any active eco profile to temporarily elevate to full performance boost for $N$ seconds (default: 5s) before automatically reverting to the active battery tier.
-
-### Automated Detection & Timers
-- **Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` triggers `power_tune.sh auto` on any AC plug/unplug event.
-- **Systemd Timer**: `op-power-auto.timer` evaluates battery health every 2 minutes and auto-switches between Tier 2, Tier 3, and Tier 4 seamlessly.
+4. **Background Periodic Adaptation (`op-power-auto.service` + `op-power-auto.timer`)**:
+   - Runs every 2 minutes in the background.
+   - If in `auto` mode: dynamically adjusts power level as the battery discharges (Tier 2 >80% $\to$ Tier 3 30–80% $\to$ Tier 4 16–30% $\to$ Tier 1 $\le 15\%$).
+   - If a manual level (1..10) is active: preserves user selection unless AC power is plugged in / unplugged.
 
 ---
 
 ## 6. GPU Power Management
 
 ### NVIDIA RTX 2050 Runtime PM (D3cold)
-- On battery (no LLM): `echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU enters D3cold (0W). AMD Radeon 660M iGPU (~1.5W) drives desktop.
+- On battery (no LLM): `echo auto > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU enters D3cold (0W). AMD Radeon 680M iGPU (~1.5W) drives desktop.
 - On AC or LLM active: `echo on > /sys/bus/pci/devices/0000:01:00.0/power/control` → GPU stays active.
 
 ### SDDM Display Manager
@@ -361,7 +344,7 @@ These were evaluated during the research audit and **intentionally excluded** wi
 | **ext4 `commit=60`** | ❌ Excluded | Negligible NVMe benefit; risks 60s data loss window on crash/power failure. |
 | **ext4 `data=writeback`** | ❌ Excluded | Significant file corruption risk during crash. Default `data=ordered` is the gold standard. |
 | **ext4 `barrier=0`** | ❌ Excluded | Only safe with hardware Power Loss Protection. Laptops on battery have zero PLP. |
-| **TLP (Power Management Daemon)** | ❌ Masked / Disabled | Conflicts with custom 4-Tier AMD CPPC EPP, PCIe ASPM, and GPU D3cold policies. Replaced by native `op-power-auto` engine. |
+| **TLP (Power Management Daemon)** | ❌ Masked / Disabled | Conflicts with custom 1-10 Dial AMD CPPC EPP, PCIe ASPM, and GPU D3cold policies. Replaced by native `op-power-auto` engine. |
 | **Power-Profiles-Daemon** | ❌ Masked / Disabled | Conflicts with hardware CPPC autonomous frequency scaling. |
 | **Baloo File Indexer** | ✅ Already disabled | No background disk crawling. |
 | **Akonadi (KDE PIM)** | ✅ Already not running | No KDE mail/calendar overhead. |
