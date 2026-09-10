@@ -107,9 +107,23 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 
 ---
 
-## 5. 3-Tier Dynamic Power Management Architecture
+## 5. 4-Tier Dynamic Power & Super+ Burst Architecture
 
-### Tier 1: ⚡ AC Full-Power Profile (`op power ac`)
+```
+                               4-TIER DYNAMIC POWER & BURST MATRIX
+ ┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐
+ │   Tier 1: 🔌 AC Profile   │  │   Tier 2: 🔋 Battery      │  │ Tier 3: 🍃 Super Eco      │  │ Tier 4: 🛑 Super+ Eco     │
+ │       (Plugged In)        │  │       (> 80% Capacity)    │  │       (30% – 80% Capacity)│  │       (< 30% Capacity)    │
+ ├───────────────────────────┤  ├───────────────────────────┤  ├───────────────────────────┤  ├───────────────────────────┤
+ │• AMD EPP = performance    │  │• AMD EPP = balance_perf   │  │• AMD EPP = balance_power  │  │• AMD EPP = power (Strict) │
+ │• Boost = 1 (Full 4.5GHz)  │  │• Boost = 1 (Continuous)   │  │• ⚡ 5-Sec Dynamic Burst    │  │• Boost = 0 (DISABLED)     │
+ │• GPU = Max 45W TGP        │  │• ASPM = powersave         │  │  (App launch par 5s burst,│  │• ASPM = powersupersave    │
+ │• Audio = Always-on (0)    │  │• GPU = D3cold (0W)        │  │   then instant <4.5W drop)│  │• CPU wattage: <3.5W Total │
+ │• Max throughput           │  │• Audio = 10s timeout      │  │• ASPM = powersave         │  │• GPU = Strict D3cold (0W) │
+ └───────────────────────────┘  └───────────────────────────┘  └───────────────────────────┘  └───────────────────────────┘
+```
+
+### Tier 1: ⚡ AC Full-Power Performance (`op power ac`)
 - **Trigger**: AC charger plugged in (`online=1`).
 - **AMD EPP**: `performance` — full 4.5 GHz boost on all 12 threads.
 - **CPU Governor**: `performance`.
@@ -117,21 +131,32 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 - **NVIDIA GPU**: Full 45W TGP, `power/control=on` (maximum compute for model training, inference, and compilation).
 - **Audio**: `power_save=0` (zero pops/clicks on audio resume).
 
-### Tier 2: 🔋 Standard Battery Profile (>30% Battery) (`op power bat`)
-- **Trigger**: Discharging on battery with capacity $>30\%$.
-- **AMD EPP**: `balance_performance` — "Race-to-Sleep" dynamic 50ms burst at 4.5 GHz for instant app launches, then immediate drop to 400 MHz C6 deep idle.
+### Tier 2: 🔋 Battery Balanced Profile (>80% Capacity) (`op power bat`)
+- **Trigger**: Discharging on battery with capacity $>80\%$.
+- **AMD EPP**: `balance_performance` — "Race-to-Sleep" dynamic burst at 4.5 GHz for instant app launches, then immediate drop to 400 MHz C6 deep idle.
 - **CPU Governor**: `powersave` (CPPC dynamic frequency scaling).
 - **CPU Boost**: Enabled (`1`) — prevents "Not Responding" UI freezes on app startup.
 - **PCIe ASPM Policy**: `powersave` — forces motherboard PCIe links, NVMe, and bridge lanes into L1/L1.1 low-power states (saves ~1.2W).
 - **PCI Runtime PM**: `auto` on all peripheral controllers (saves ~0.8W).
 - **WiFi Power Saving**: Enabled (`iw dev wlo1 set power_save on`) — dynamic radio sleep during idle periods (saves ~0.4W).
 - **NVIDIA GPU**: D3cold (0W) when no LLM active; capped to 30W if local LLM is running.
-- **Audio**: `power_save=10` (10-second timeout, balanced power-vs-pop tradeoff).
+- **Audio**: `power_save=10` (10-second timeout).
 
-### Tier 3: 🍃 Under 30% Super Power Saving Mode (`op power super`)
+### Tier 3: 🍃 Under 80% Super Power Saving Mode (30%–80%) (`op power super`)
+- **Trigger**: Discharging on battery with capacity between $30\%$ and $80\%$.
+- **AMD EPP**: `balance_power` — Hardware CPPC energy-saving curve.
+- **Dynamic 5-Second Burst**: On app launch or user interaction, the CPU provides a temporary **5-second turbo burst to 4.2 GHz** for instant window initialization, then immediately drops to **1.2 GHz base clocks (<4.5W)**.
+- **CPU Governor**: `powersave`.
+- **PCIe ASPM Policy**: `powersave`.
+- **PCI Runtime PM**: `auto` on all peripheral controllers.
+- **WiFi Power Saving**: Enabled (`power_save on`).
+- **NVIDIA GPU**: **Strict D3cold (0W)**.
+- **Audio**: `power_save=5` (5-second timeout).
+
+### Tier 4: 🛑 Under 30% Super+ Ultra Eco Mode (`op power super+`)
 - **Trigger**: Discharging on battery with capacity $\le 30\%$ (auto-triggered by `op-power-auto.timer` & udev).
-- **AMD EPP**: `power` — maximum energy-efficiency CPPC curve.
-- **CPU Boost**: **Disabled (`0`)** — caps CPU frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
+- **AMD EPP**: `power` — maximum strict energy-conservation CPPC curve.
+- **CPU Boost**: **Disabled (`0`)** — hard frequency cap at base clock, dropping total CPU wattage from 25W+ to **<3.5W**.
 - **CPU Governor**: `powersave`.
 - **PCIe ASPM Policy**: `powersupersave` — deepest L1.2 sub-states.
 - **PCI Runtime PM**: `auto` on all peripheral controllers.
@@ -140,9 +165,12 @@ Applied by `system_tune.sh`, `power_tune.sh`, and systemd drop-in overrides:
 - **Audio**: `power_save=1` (aggressive instant power-down of audio DAC).
 - **Interactive Fluidity**: Retained via `nice -5` on compositor and desktop apps (smooth 60 FPS without high clock energy consumption).
 
+### ⚡ On-Demand Temporary Turbo Burst (`op power burst [seconds]`)
+- Allows any active eco profile to temporarily elevate to full performance boost for $N$ seconds (default: 5s) before automatically reverting to the active battery tier.
+
 ### Automated Detection & Timers
 - **Udev Rule**: `/etc/udev/rules.d/99-power-switch.rules` triggers `power_tune.sh auto` on any AC plug/unplug event.
-- **Systemd Timer**: `op-power-auto.timer` evaluates battery health every 2 minutes and automatically transitions into Super Power Saving Mode the moment capacity crosses $\le 30\%$.
+- **Systemd Timer**: `op-power-auto.timer` evaluates battery health every 2 minutes and auto-switches between Tier 2, Tier 3, and Tier 4 seamlessly.
 
 ---
 

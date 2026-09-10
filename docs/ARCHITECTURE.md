@@ -100,8 +100,10 @@ Comprehensive specification of the optimal local LLM execution engine, agent pip
 
 ---
 
-## 5. 3-Tier Power Management Architecture
+## 5. 4-Tier Dynamic Power & Super+ Burst Architecture
 
-- **Tier 1 (AC Full-Power)**: 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on.
-- **Tier 2 (Battery Balanced >30%)**: Race-to-Sleep 50ms burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
-- **Tier 3 (Super Power Saving $\le$30%)**: CPU Boost disabled (drops CPU wattage to <5W), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W, 60 FPS fluidity retained via compositor priority.
+- **Tier 1 (AC Full-Power)**: 45W TGP GPU, CPU Boost enabled, `performance` EPP, audio always-on, ASPM default.
+- **Tier 2 (Battery Balanced >80%)**: Race-to-Sleep dynamic burst to 4.5GHz with C6 deep idle, PCIe ASPM `powersave`, WiFi power save, dGPU D3cold (0W).
+- **Tier 3 (Super Power Saving 30%–80%)**: Hardware CPPC `balance_power` with **5-second dynamic turbo burst** on app launch, then instant drop to 1.2 GHz base clocks (<4.5W).
+- **Tier 4 (Super+ Ultra Eco <30%)**: CPU Boost **Disabled (`boost=0`)** (drops CPU wattage to **<3.5W**), `power` EPP, deep PCIe ASPM `powersupersave`, strict dGPU 0W, audio instant sleep.
+- **Temporary Turbo Burst (`op power burst [sec]`)**: Temporarily elevates any active eco profile for $N$ seconds (default: 5s) before auto-reverting.

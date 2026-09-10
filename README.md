@@ -133,28 +133,34 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 
 ---
 
-## 🔋 3-Tier Dynamic Power Management Architecture
+## 🔋 4-Tier Dynamic Power & Super+ Burst Architecture
 
 - **Tier 1: ⚡ AC Full-Power Performance (`op power ac`)**:
   - Full CPU throughput with boost and `performance` EPP on all 12 threads.
   - Maximum 45W NVIDIA RTX 2050 GPU TGP.
   - Audio `power_save=0` — zero pops/clicks on audio resume.
-  - Maximum compute for model training, inference, and heavy compilation.
-- **Tier 2: 🔋 Battery Balanced Profile (>30% Capacity) (`op power bat`)**:
+- **Tier 2: 🔋 Battery Balanced Profile (>80% Capacity) (`op power bat`)**:
   - **"Race-to-Sleep" Hardware CPPC (`amd_pstate_epp=balance_performance`)**: Dynamic 50ms CPU boost at 4.5 GHz launches apps instantly, then drops to 400 MHz idle C6 state.
   - **PCIe ASPM Bus Power Saving (`powersave`)**: Forces motherboard PCIe links and NVMe into low-power L1 states (saves ~1.2W).
   - **Global PCI Runtime PM & WiFi Power Save**: Unused PCI devices auto-suspend; dynamic WiFi radio power save (saves ~1.2W).
   - **dGPU Runtime PM (D3cold 0W)**: RTX 2050 suspends to 0W when no LLMs are running; AMD Radeon 660M iGPU (~1.5W) drives desktop.
-  - Audio `power_save=10` — 10-second timeout, balanced power-vs-pop tradeoff.
-- **Tier 3: 🍃 Under 30% Super Power Saving Mode (`op power super`)**:
-  - **AMD EPP (`amd_pstate_epp=power`)**: Maximum energy-efficiency CPPC curve.
-  - **CPU Boost Disabled (`boost=0`)**: Caps frequency to base clock, dropping total CPU wattage from 25W+ to **<4–6W**.
+  - Audio `power_save=10` — 10-second timeout.
+- **Tier 3: 🍃 Under 80% Super Power Saving Mode (30%–80%) (`op power super`)**:
+  - **AMD EPP (`amd_pstate_epp=balance_power`)**: Hardware CPPC energy-saving curve.
+  - **⚡ 5-Second Dynamic Burst**: CPU provides a temporary **5-second turbo burst to 4.2 GHz** on app launch, then immediately drops to **1.2 GHz base clocks (<4.5W)**.
+  - **PCIe ASPM (`powersave`) & WiFi Power Save**: Active.
+  - **Strict dGPU D3cold (0W)** & Audio `power_save=5`.
+- **Tier 4: 🛑 Under 30% Super+ Ultra Eco Mode (`op power super+`)**:
+  - **AMD EPP (`amd_pstate_epp=power`)**: Maximum strict energy-conservation CPPC curve.
+  - **CPU Boost Disabled (`boost=0`)**: Hard frequency cap at base clock, dropping total CPU wattage from 25W+ to **<3.5W**.
   - **Deep PCIe ASPM (`powersupersave`)**: Deepest L1.2 sub-states for maximum platform endurance.
   - **Strict dGPU D3cold (0W)** & audio instant DAC sleep (`power_save=1`).
   - **Desktop Fluidity Retained**: `nice -5` on compositor guarantees 60 FPS smooth browsing at ultra-low wattage.
+- **⚡ On-Demand Turbo Burst (`op power burst [seconds]`)**:
+  - Temporarily activates full turbo performance boost for $N$ seconds (default: 5s) before auto-reverting to the active tier.
 - **Automated Switching**:
   - **Udev Rule (`/etc/udev/rules.d/99-power-switch.rules`)**: Automatically applies optimal profile on AC plug/unplug.
-  - **Systemd Timer (`op-power-auto.timer`)**: Evaluates battery capacity every 2 minutes and auto-engages Super Power Saving Mode when capacity drops $\le 30\%$.
+  - **Systemd Timer (`op-power-auto.timer`)**: Evaluates battery capacity every 2 minutes and auto-switches between Tier 2, Tier 3, and Tier 4 seamlessly.
 
 ---
 

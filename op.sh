@@ -47,10 +47,12 @@ show_help() {
     echo -e "  ${GREEN}op cli${NC}                  Launch interactive Hermes agent CLI"
     echo -e "  ${GREEN}op benchmark${NC}            Run automated Spark benchmark test harness"
     echo -e "  ${GREEN}op power ac${NC}                Switch to AC full-performance profile (45W GPU, Max Boost)"
-    echo -e "  ${GREEN}op power bat${NC}               Switch to Battery balanced profile (>30% Race-to-Sleep)"
-    echo -e "  ${GREEN}op power super${NC}             Switch to Under 30% Super Power Saving profile (<5W)"
-    echo -e "  ${GREEN}op power auto${NC}              Auto-detect AC vs Battery vs Super Power Saving mode"
-    echo -e "  ${GREEN}op power status${NC}            Show live power source, battery health, CPU EPP & wattage"
+    echo -e "  ${GREEN}op power bat${NC}               Switch to Battery balanced profile (>80% Race-to-Sleep)"
+    echo -e "  ${GREEN}op power super${NC}             Switch to Under 80% Super Power Saving profile (30-80% / 5s burst)"
+    echo -e "  ${GREEN}op power super+${NC}            Switch to Under 30% Super+ Ultra Eco profile (<30% / <3.5W)"
+    echo -e "  ${GREEN}op power burst [sec]${NC}       Trigger temporary turbo burst (default: 5 seconds)"
+    echo -e "  ${GREEN}op power auto${NC}              Auto-detect optimal tier based on charger and battery level"
+    echo -e "  ${GREEN}op power status${NC}            Show live 4-tier power source, battery health, CPU EPP & wattage"
     echo -e "  ${GREEN}op help${NC}                 Show this help message\n"
 }
 
@@ -61,8 +63,8 @@ case "$COMMAND" in
         bash "${ORCH_DIR}/system_tune.sh"
         ;;
     power)
-        SUBCMD="${2:-status}"
-        bash "${ORCH_DIR}/power_tune.sh" "$SUBCMD"
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" "$@"
         ;;
     start)
         TARGET="${2:-spark}"
