@@ -27,7 +27,12 @@ read -rp "Select mode [1-6]: " choice
 case "$choice" in
   1)
     echo -e "${YELLOW}🔄 Activating Dedicated Spark-X2.5 GPU Mode...${NC}"
-    curl -s http://127.0.0.1:11434/api/generate -d '{"model": "", "keep_alive": 0}' >/dev/null 2>&1 || true
+    # Cleanly purge any active Ollama models from GPU VRAM
+    if docker ps --format '{{.Names}}' | grep -q "^ollama$"; then
+      echo "  → Purging Ollama VRAM allocations..."
+      docker restart ollama >/dev/null 2>&1 || true
+      sleep 1
+    fi
     bash "$(dirname "$0")/../engines/llama-cpp/run_spark_gpu.sh"
     echo -e "${GREEN}✓ Spark-X2.5-4B is running with full GPU acceleration!${NC}"
     nvidia-smi
