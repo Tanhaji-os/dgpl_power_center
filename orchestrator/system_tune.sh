@@ -34,8 +34,15 @@ docker run --rm --privileged --pid=host --ipc=host --net=host -v /:/host debian:
     sysctl -w vm.watermark_scale_factor=125 >/dev/null 2>&1 || true
     sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
     sysctl -w vm.compaction_proactiveness=0 >/dev/null 2>&1 || true
+    sysctl -w kernel.split_lock_mitigate=0 >/dev/null 2>&1 || true
+    sysctl -w net.ipv4.tcp_fastopen=3 >/dev/null 2>&1 || true
+    sysctl -w net.core.netdev_max_backlog=16384 >/dev/null 2>&1 || true
     sysctl -w fs.inotify.max_user_watches=524288 >/dev/null 2>&1 || true
     sysctl -w fs.inotify.max_user_instances=1024 >/dev/null 2>&1 || true
+
+    # Transparent HugePages (THP: madvise prevents allocation latency spikes)
+    echo madvise > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || true
+    echo defer+madvise > /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null || true
 
     # 2. Priority Scheduling (High-Priority Desktop UI vs Low-Priority Background LLMs)
     HIGH_PRIO_APPS=("kwin_wayland" "plasmashell" "pipewire" "wireplumber" "pipewire-pulse" "brave" "brave-bin" "antigravity-ide" "code" "dolphin" "konsole" "alacritty" "kitty" "kate" "vlc" "mpv")
