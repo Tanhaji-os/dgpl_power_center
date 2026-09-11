@@ -131,16 +131,17 @@ fi
 # (prevents NVRM: PM hibernate notifier failed: 0x11 NV_ERR_INVALID_STATE)
 systemctl disable --now nvidia-resume.service nvidia-hibernate.service nvidia-suspend.service nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
 
-# Configure NVIDIA modprobe power options
+# Configure NVIDIA modprobe power options for S0ix/s2idle and runtime D3cold
 cat << 'EOF' > /etc/modprobe.d/nvidia-pm.conf
 options nvidia "NVreg_DynamicPowerManagement=0x02"
+options nvidia "NVreg_EnableS0ixPowerManagement=1"
 options nvidia "NVreg_UseKernelSuspendNotifiers=0"
 EOF
 
-# Ensure nvidia.NVreg_UseKernelSuspendNotifiers=0 is in GRUB kernel command line
+# Ensure nvidia S0ix and notifier parameters are in GRUB kernel command line
 if [[ -f "/etc/default/grub" ]]; then
-    if ! grep -q "NVreg_UseKernelSuspendNotifiers=0" /etc/default/grub 2>/dev/null; then
-        sed -i 's/nvidia-drm.modeset=1/nvidia-drm.modeset=1 nvidia.NVreg_UseKernelSuspendNotifiers=0/' /etc/default/grub
+    if ! grep -q "NVreg_EnableS0ixPowerManagement=1" /etc/default/grub 2>/dev/null; then
+        sed -i 's/nvidia-drm.modeset=1.*/nvidia-drm.modeset=1 nvidia.NVreg_EnableS0ixPowerManagement=1 nvidia.NVreg_UseKernelSuspendNotifiers=0"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
 fi
