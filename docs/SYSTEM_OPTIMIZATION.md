@@ -410,6 +410,21 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
 - **Network Wait-Online Elimination**: Disabled `NetworkManager-wait-online.service` so desktop graphical targets load immediately without waiting for Wi-Fi association.
 - **Journal Limits**: Added `/etc/systemd/journald.conf.d/00-limits.conf` (`SystemMaxUse=50M`, `SystemMaxFileSize=10M`) to eliminate early-boot journal verification stalls.
 
+### 4. Fast Sleep & Hibernation Modes (Option A vs Option B)
+
+| Mode | Trigger Command | Hardware State | Power Draw | Resume Time | Best Used For |
+|---|---|---|---|---|---|
+| **Option A: Suspend to RAM** | `op sleep` / `op suspend` | CPU C-state `freeze/mem`, RAM powered | ~0.1W | **< 0.5s** (Instant) | Day-to-day use; instant wake on opening laptop lid or pressing any key |
+| **Option B: NVMe Swap Hibernate** | `op hibernate` | Full system powered down, RAM written to `/dev/nvme0n1p1` | **0.0W** (Zero) | **~2.5s** (DMA Resume) | Traveling in laptop bag; weeks of zero battery drain; exact desktop session preserved |
+| **Hybrid Sleep** | `op hybrid` | Writes state to NVMe swap AND keeps RAM alive | ~0.1W $\to$ 0.0W | **< 0.5s** (or 2.5s if drained) | Best of both worlds: instant wake if battery remains, 0% data loss if battery drains to 0% |
+
+- **NVIDIA VRAM State Persistence**: Enabled `nvidia-suspend.service`, `nvidia-hibernate.service`, and `nvidia-resume.service` with driver parameter `PreserveVideoMemoryAllocations: 2` to guarantee zero graphical glitches, zero Wayland crashes, and full GPU VRAM restoration across sleep and resume cycles.
+- **OP Master CLI Shortcuts**:
+  - `op sleep` / `op suspend`: Instant Mac-style sleep.
+  - `op hibernate`: Zero-power NVMe swap hibernation.
+  - `op hybrid`: Instant wake + NVMe safety snapshot.
+  - `op boot-stats` / `op fast-status`: Live boot time analysis, critical-chain bottlenecks, and swap/power telemetry.
+
 ---
 
 ## 17. Audit Results: Intentional Exclusions

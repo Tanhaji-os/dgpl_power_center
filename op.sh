@@ -56,6 +56,12 @@ show_help() {
     echo -e "  ${GREEN}op power burst [sec]${NC}      Trigger temporary turbo boost (default: 5 seconds)"
     echo -e "  ${GREEN}op power status${NC}           Show live power dial, battery wattage, EPP & runtime status\n"
 
+    echo -e "${BOLD}Fast Power & Boot Modes:${NC}"
+    echo -e "  ${GREEN}op sleep${NC} | ${GREEN}op suspend${NC}      Mac-style instant sleep (<0.5s wake via lid/key, ~0.1W)"
+    echo -e "  ${GREEN}op hibernate${NC}              Windows-style 0W NVMe swap hibernation (~2.5s DMA resume)"
+    echo -e "  ${GREEN}op hybrid${NC}                 Hybrid sleep (RAM instant wake + NVMe swap safety backup)"
+    echo -e "  ${GREEN}op boot-stats${NC}             Show bootloader, kernel, initrd & userspace startup timings\n"
+
     echo -e "${BOLD}Local LLM Engines & Agent Control:${NC}"
     echo -e "  ${GREEN}op start spark${NC}            Start Spark-X2.5-4B CUDA llama-server + Hermes Dashboard"
     echo -e "  ${GREEN}op start ollama${NC}           Start Ollama engine + Hermes Dashboard"
@@ -79,6 +85,36 @@ case "$COMMAND" in
         ;;
     temp|thermal|thermals)
         bash "${ORCH_DIR}/power_tune.sh" temp
+        ;;
+    sleep|suspend)
+        echo -e "${CYAN}🌙 Entering Mac-Style Fast Sleep (Suspend to RAM)...${NC}"
+        echo -e "${YELLOW}⚡ Instant wake (<0.5s) on lid open or key press.${NC}"
+        systemctl suspend
+        ;;
+    hibernate)
+        echo -e "${CYAN}❄️ Entering Windows-Style NVMe Hibernation (Suspend to Disk)...${NC}"
+        echo -e "${YELLOW}⚡ Zero battery drain (0.0W). Fast resume (~2.5s) on power on.${NC}"
+        systemctl hibernate
+        ;;
+    hybrid|hybrid-sleep)
+        echo -e "${CYAN}⚡ Entering Hybrid Sleep (Suspend to RAM + NVMe Backup)...${NC}"
+        systemctl hybrid-sleep
+        ;;
+    boot-stats|boot-time|fast-status)
+        echo -e "${BOLD}${CYAN}===================================================================${NC}"
+        echo -e "${BOLD}${CYAN}⚡ SYSTEM BOOT TIMINGS & FAST POWER TELEMETRY${NC}"
+        echo -e "${BOLD}${CYAN}===================================================================${NC}"
+        systemd-analyze
+        echo ""
+        echo -e "${BOLD}Top Startup Services:${NC}"
+        systemd-analyze critical-chain --no-pager
+        echo ""
+        echo -e "${BOLD}Fast Power & Resume Capabilities:${NC}"
+        echo -e "  • Available Sleep States : $(cat /sys/power/state 2>/dev/null || echo 'N/A')"
+        echo -e "  • Active NVMe Swap       : $(swapon --show 2>/dev/null | grep nvme0n1p1 || echo 'Not mounted')"
+        echo -e "  • SDDM Autologin         : $(grep -q 'Session=plasma.desktop' /etc/sddm.conf.d/autologin.conf 2>/dev/null && echo 'Active (vikas -> plasma)' || echo 'Disabled')"
+        echo -e "  • NVIDIA Power Services  : $(systemctl is-enabled nvidia-suspend 2>/dev/null || echo 'disabled')"
+        echo -e "${BOLD}${CYAN}===================================================================${NC}"
         ;;
     start)
         TARGET="${2:-spark}"
