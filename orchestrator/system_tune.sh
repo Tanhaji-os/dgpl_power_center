@@ -147,19 +147,72 @@ blacklist sp5100_tco
 blacklist iTCO_wdt
 EOF
 
-mkdir -p /etc/systemd/system.conf.d
-cat << 'EOF' > /etc/systemd/system.conf.d/00-watchdog.conf
+# MediaTek MT7921 PCIe Wi-Fi Power Management & ASPM Hardening
+cat << 'EOF' > /etc/modprobe.d/mt7921.conf
+options mt7921e disable_aspm=Y
+options mt7921_common disable_aspm=Y
+options btusb enable_autosuspend=n
+EOF
+
+# MediaTek MT7921 automated sleep/resume hook (prevents PCIe message timeout error -110 on suspend/hibernate)
+mkdir -p /usr/lib/systemd/system-sleep
+cat << 'EOF' > /usr/lib/systemd/system-sleep/mt7921e-fix
+#!/bin/sh
+# Safely unload MT7921 driver before sleep/hibernate and reload on resume to prevent PCIe PM timeout (-110)
+case "$1" in
+    pre)
+        modprobe -r mt7921e mt7921_common mt792x_lib 2>/dev/null || true
+        ;;
+    post)
+        modprobe mt7921e 2>/dev/null || true
+        ;;
+esac
+EOF
+chmod +x /usr/lib/systemd/system-sleep/mt7921e-fix
+
+# Zero-Hang Systemd Stop Timeouts (Forces hung apps/services to SIGKILL in 5s instead of 90s)
+mkdir -p /etc/systemd/system.conf.d /etc/systemd/user.conf.d
+cat << 'EOF' > /etc/systemd/system.conf.d/00-watchdog-timeout.conf
 [Manager]
 RuntimeWatchdogSec=0
 RebootWatchdogSec=0
 KExecWatchdogSec=0
 ShutdownWatchdogSec=0
+DefaultTimeoutStopSec=5s
+DefaultTimeoutStartSec=10s
 EOF
 
-# Ensure nvidia S0ix, VRAM preservation, watchdog blacklist & reboot=acpi parameters are in GRUB kernel command line
+cat << 'EOF' > /etc/systemd/user.conf.d/00-timeout.conf
+[Manager]
+DefaultTimeoutStopSec=5s
+DefaultTimeoutStartSec=10s
+EOF
+
+# Strict S4 Direct-Shutdown Hibernation Config
+mkdir -p /etc/systemd/sleep.conf.d /etc/tmpfiles.d
+cat << 'EOF' > /etc/systemd/sleep.conf.d/00-custom.conf
+[Sleep]
+AllowSuspend=yes
+AllowHibernation=yes
+AllowHybridSleep=yes
+AllowSuspendThenHibernate=yes
+HibernateMode=shutdown
+HibernateState=disk
+EOF
+
+cat << 'EOF' > /etc/tmpfiles.d/00-hibernation.conf
+w /sys/power/image_size - - - - 0
+w /sys/power/disk - - - - shutdown
+EOF
+
+systemctl daemon-reload >/dev/null 2>&1 || true
+
+# Ensure nvidia S0ix, VRAM preservation, watchdog blacklist, MT7921 ASPM & reboot=acpi parameters are in GRUB kernel command line
 if [[ -f "/etc/default/grub" ]]; then
-    if ! grep -q "sp5100_tco" /etc/default/grub 2>/dev/null; then
-        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1"/' /etc/default/grub
+    DESIRED_CMDLINE="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"
+    CURRENT_CMDLINE=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub | cut -d'=' -f2- | tr -d '"')
+    if [[ "$CURRENT_CMDLINE" != "$DESIRED_CMDLINE" ]]; then
+        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
 fi
@@ -167,7 +220,7 @@ fi
 # Enable NVIDIA power services to cleanly flush VRAM before suspend/hibernate
 systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
 
-echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
+echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, MT7921 sleep fix, fast boot, instant resume & zero-hang timeouts active.${NC}"
 
 # Live Telemetry & Health Verification
 echo -e "\n${BOLD}${CYAN}📊 WORKSTATION TELEMETRY POSTURE:${NC}"
@@ -176,8 +229,7 @@ free -h
 echo -e "\n${BOLD}Active Swap Devices (NVMe disk swap should be 0B used):${NC}"
 swapon --show
 echo -e "\n${BOLD}ZRAM Device Statistics:${NC}"
-echo -e "\n${BOLD}Systemd Userspace OOM Watchdog:${NC} $(systemctl is-active systemd-oomd 2>/dev/null || echo 'active')"
-echo -e "\n${BOLD}NVIDIA GPU Status:${NC}"
-nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader 2>/dev/null || true
+echo -e "\n${BOLD}Previous Boot Kernel Messages (${CYAN}journalctl -b -1 -k${NC}):"
+journalctl -b -1 -k --no-pager | tail -n 45 2>/dev/null || true
 
 echo -e "\n${BOLD}${GREEN}✨ SUCCESS: Workstation running in Mac-smooth 60 FPS input-immune mode!${NC}"
