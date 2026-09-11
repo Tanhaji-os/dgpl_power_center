@@ -404,7 +404,9 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
 - **Streamlined Systemd Hooks**: `HOOKS=(systemd autodetect microcode modconf kms sd-vconsole block filesystems fsck)` (eliminated redundant legacy `base` hook).
 - **Fast Decompression**: Configured `COMPRESSION="zstd"` with `COMPRESSION_OPTIONS=(-1 -T0)`.
 
-### 3. Systemd Userspace & Journal Hygiene
+### 3. Systemd Userspace, Session & SDDM Auto-Login
+- **SDDM Instant Auto-Login**: Configured `/etc/sddm.conf.d/autologin.conf` (`User=vikas`, `Session=plasma.desktop`) to seamlessly bypass the password prompt on cold boot, dropping straight into the desktop environment.
+- **KDE Session Startup**: Configured `~/.config/ksmserverrc` (`loginMode=emptySession`) to prevent session restore storms at login.
 - **Network Wait-Online Elimination**: Disabled `NetworkManager-wait-online.service` so desktop graphical targets load immediately without waiting for Wi-Fi association.
 - **Journal Limits**: Added `/etc/systemd/journald.conf.d/00-limits.conf` (`SystemMaxUse=50M`, `SystemMaxFileSize=10M`) to eliminate early-boot journal verification stalls.
 
