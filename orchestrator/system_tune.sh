@@ -119,6 +119,14 @@ if command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false 2>/dev/null || true
 fi
 
+# Ensure 0-limit hibernation image size and S4 shutdown mode
+if [[ -w "/sys/power/image_size" ]]; then
+    echo 0 > /sys/power/image_size 2>/dev/null || true
+fi
+if [[ -w "/sys/power/disk" ]]; then
+    echo shutdown > /sys/power/disk 2>/dev/null || true
+fi
+
 echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
