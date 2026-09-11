@@ -127,6 +127,16 @@ if [[ -w "/sys/power/disk" ]]; then
     echo shutdown > /sys/power/disk 2>/dev/null || true
 fi
 
+# Disable conflicting NVIDIA sleep services on AMD+NVIDIA hybrid laptop
+# (prevents NVRM: PM hibernate notifier failed: 0x11 NV_ERR_INVALID_STATE)
+systemctl disable --now nvidia-resume.service nvidia-hibernate.service nvidia-suspend.service nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
+
+# Configure NVIDIA modprobe power options
+cat << 'EOF' > /etc/modprobe.d/nvidia-pm.conf
+options nvidia "NVreg_DynamicPowerManagement=0x02"
+options nvidia "NVreg_UseKernelSuspendNotifiers=0"
+EOF
+
 echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
@@ -136,7 +146,6 @@ free -h
 echo -e "\n${BOLD}Active Swap Devices (NVMe disk swap should be 0B used):${NC}"
 swapon --show
 echo -e "\n${BOLD}ZRAM Device Statistics:${NC}"
-zramctl 2>/dev/null || true
 echo -e "\n${BOLD}Systemd Userspace OOM Watchdog:${NC} $(systemctl is-active systemd-oomd 2>/dev/null || echo 'active')"
 echo -e "\n${BOLD}NVIDIA GPU Status:${NC}"
 nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader 2>/dev/null || true
