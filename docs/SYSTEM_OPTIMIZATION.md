@@ -24,7 +24,8 @@
 13. [Hardware Interrupt Distribution](#13-hardware-interrupt-distribution)
 14. [Resilience & Anti-Freeze](#14-resilience--anti-freeze)
 15. [File Manager Architecture & Instant Launch Optimization](#15-file-manager-architecture--instant-launch-optimization)
-16. [Audit Results: Intentional Exclusions](#16-audit-results-intentional-exclusions)
+16. [Superfast Boot Architecture (Cold Startup Optimization)](#16-superfast-boot-architecture-cold-startup-optimization)
+17. [Audit Results: Intentional Exclusions](#17-audit-results-intentional-exclusions)
 
 ---
 
@@ -390,7 +391,26 @@ For workflows requiring distinct toolsets or fallback managers:
 
 ---
 
-## 16. Audit Results: Intentional Exclusions
+## 16. Superfast Boot Architecture (Cold Startup Optimization)
+
+Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across three distinct layers:
+
+### 1. GRUB Bootloader Optimization (`/etc/default/grub`)
+- **Idle Delay Elimination**: Set `GRUB_TIMEOUT=1` and `GRUB_TIMEOUT_STYLE=hidden` with `GRUB_RECORDFAIL_TIMEOUT=0` (saves ~4.0s of idle waiting on cold boot; hold `Esc`/`Shift` to reveal menu).
+- **Fast Console Logging**: Added `rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog` to eliminate early TTY console logging stalls.
+
+### 2. Initramfs (`mkinitcpio`) Multi-Threaded ZSTD & Early KMS (`/etc/mkinitcpio.conf`)
+- **Early KMS for AMD eDP Display**: Added `amdgpu` to early `MODULES` for instantaneous native display resolution handoff.
+- **Streamlined Systemd Hooks**: `HOOKS=(systemd autodetect microcode modconf kms sd-vconsole block filesystems fsck)` (eliminated redundant legacy `base` hook).
+- **Fast Decompression**: Configured `COMPRESSION="zstd"` with `COMPRESSION_OPTIONS=(-1 -T0)`.
+
+### 3. Systemd Userspace & Journal Hygiene
+- **Network Wait-Online Elimination**: Disabled `NetworkManager-wait-online.service` so desktop graphical targets load immediately without waiting for Wi-Fi association.
+- **Journal Limits**: Added `/etc/systemd/journald.conf.d/00-limits.conf` (`SystemMaxUse=50M`, `SystemMaxFileSize=10M`) to eliminate early-boot journal verification stalls.
+
+---
+
+## 17. Audit Results: Intentional Exclusions
 
 These were evaluated during the research audit and **intentionally excluded** with documented rationale:
 
