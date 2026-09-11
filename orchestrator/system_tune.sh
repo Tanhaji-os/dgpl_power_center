@@ -113,11 +113,20 @@ SystemMaxUse=50M
 SystemMaxFileSize=10M
 EOF
 fi
-# Disable lock screen on resume for instant desktop access
+# Disable lock screen on resume & disable animated KDE splash screen for instant desktop render
 if command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume false 2>/dev/null || true
     kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false 2>/dev/null || true
+    kwriteconfig6 --file ksplashrc --group KSplash --key Engine None 2>/dev/null || true
+    kwriteconfig6 --file ksplashrc --group KSplash --key Theme None 2>/dev/null || true
 fi
+
+# Ensure user-level RClone mounts run in non-blocking asynchronous mode (Type=simple)
+for rclone_unit in /home/*/.config/systemd/user/rclone-*.service; do
+    if [[ -f "$rclone_unit" ]]; then
+        sed -i 's/^Type=notify/Type=simple/' "$rclone_unit" 2>/dev/null || true
+    fi
+done
 
 # Ensure 0-limit hibernation image size and S4 shutdown mode
 if [[ -w "/sys/power/image_size" ]]; then
