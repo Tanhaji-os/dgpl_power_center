@@ -181,9 +181,18 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 | `~/.mozilla/firefox/*/user.js` | Firefox in-RAM cache cap (64MB) + aggressive tab unloader |
 | `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf` | KWin Wayland swap immunity (`MemoryLow=256M`) & real-time scheduling (`SCHED_RR`) |
 | `~/.config/systemd/user/plasma-plasmashell.service.d/override.conf` | Plasmashell memory protection (`MemoryLow=128M`) & priority scheduling |
-| `~/.config/fontconfig/fonts.conf` | Subpixel RGB typography rendering |
-| `/etc/docker/daemon.json` | Docker log rotation (10MB max, 3 files) |
+| `~/.config/kscreenlockerrc` | Lock screen bypass on resume (`LockOnResume=false`, `Autolock=false`) |
+| `~/.config/ksmserverrc` | Session restore storm elimination (`loginMode=emptySession`) |
+| `~/.local/share/applications/op-*.desktop` | Desktop app shortcuts for Turbo Sleep, Fast Hibernate & Telemetry |
+| `/usr/lib/systemd/system-sleep/mt7921e-fix` | Automated MediaTek MT7921 driver unload/reload on sleep/wake |
+| `/etc/systemd/system.conf.d/00-watchdog-timeout.conf` | Zero-hang 5s stop timeout (`DefaultTimeoutStopSec=5s`) & watchdog disable |
+| `/etc/systemd/sleep.conf.d/00-custom.conf` | Pure S4 direct-shutdown hibernation (`HibernateMode=shutdown`) |
+| `/etc/tmpfiles.d/00-hibernation.conf` | Uncapped image size (`/sys/power/image_size = 0`) & shutdown disk mode |
+| `/etc/sddm.conf.d/autologin.conf` | SDDM instantaneous auto-login (`User=vikas`, `Session=plasma.desktop`) |
 | `/etc/sddm.conf.d/10-wayland.conf` | SDDM X11 greeter config (Wayland greeter unstable with NVIDIA) |
+| `/etc/modprobe.d/mt7921.conf` | MediaTek MT7921 PCIe ASPM disable (`disable_aspm=Y`) |
+| `/etc/modprobe.d/nvidia-pm.conf` | NVIDIA VRAM allocation preservation (`NVreg_PreserveVideoMemoryAllocations=1`) |
+| `/etc/modprobe.d/blacklist-watchdog.conf` | Blacklist AMD SP5100 watchdog timer (`sp5100_tco,iTCO_wdt`) |
 | `/etc/udev/rules.d/50-usb-input-no-autosuspend.rules` | Zero-latency USB HID mouse/keyboard power autosuspend immunity |
 | `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery/Super power profile switching on charger events |
 | `/etc/systemd/system/op-power-auto.timer` | 2-minute periodic battery monitor (auto-triggers Super Eco Mode at $\le 30\%$) |
@@ -195,18 +204,26 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 ## 🚀 Quickstart
 
 ```bash
-# 1. Optimize workstation & verify thermals
-op tune
-op temp
+# 1. Launch interactive power & workstation menu
+op
+op menu
 
-# 2. Check live power dial & telemetry
-op power status
+# 2. Fast Sleep & Hibernation
+op sleep       # Mac-style instant sleep (<0.5s wake via lid/key, ~0.1W)
+op hibernate   # Windows-style 0W zero-drain NVMe swap hibernation (~2.5s resume)
+op hybrid      # Hybrid sleep (RAM instant wake + NVMe swap safety backup)
+op boot-stats  # View bootloader, kernel, initrd & userspace startup timings
 
-# 3. Launch local LLM engine & dashboard
-op start spark
+# 3. Precision Power Dial & Thermals
+op power 1..10 # 1=Ultra-Eco <3W → 10=Max Unleashed 45W
+op power auto  # Adaptive battery curve (16-30%=Level 3, 31-80%=Level 5, >80%=Level 6)
+op temp        # Live CPU, GPU, NVMe, DDR5 & Wi-Fi thermals
 
-# 4. Stop all services & reclaim 100% VRAM
-op stop
+# 4. Local LLM Engines & Agents
+op start spark # Launch Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
+op web         # Open Hermes Web UI in browser
+op cli         # Launch terminal agent CLI
+op stop        # Stop all containers & reclaim 100% VRAM + RAM
 ```
 
 ---
