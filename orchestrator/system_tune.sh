@@ -141,10 +141,25 @@ options nvidia "NVreg_PreserveVideoMemoryAllocations=1"
 options nvidia "NVreg_EnableS0ixPowerManagement=1"
 EOF
 
-# Ensure nvidia S0ix and VRAM preservation parameters are in GRUB kernel command line
+# Disable and blacklist conflicting AMD SP5100 watchdog timer (prevents motherboard shutdown/reboot freeze)
+cat << 'EOF' > /etc/modprobe.d/blacklist-watchdog.conf
+blacklist sp5100_tco
+blacklist iTCO_wdt
+EOF
+
+mkdir -p /etc/systemd/system.conf.d
+cat << 'EOF' > /etc/systemd/system.conf.d/00-watchdog.conf
+[Manager]
+RuntimeWatchdogSec=0
+RebootWatchdogSec=0
+KExecWatchdogSec=0
+ShutdownWatchdogSec=0
+EOF
+
+# Ensure nvidia S0ix, VRAM preservation, watchdog blacklist & reboot=acpi parameters are in GRUB kernel command line
 if [[ -f "/etc/default/grub" ]]; then
-    if ! grep -q "NVreg_PreserveVideoMemoryAllocations=1" /etc/default/grub 2>/dev/null; then
-        sed -i 's/nvidia-drm.modeset=1.*/nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1"/' /etc/default/grub
+    if ! grep -q "sp5100_tco" /etc/default/grub 2>/dev/null; then
+        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
 fi
