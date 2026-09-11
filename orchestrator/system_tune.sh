@@ -170,7 +170,7 @@ esac
 EOF
 chmod +x /usr/lib/systemd/system-sleep/mt7921e-fix
 
-# Zero-Hang Systemd Stop Timeouts (Forces hung apps/services to SIGKILL in 5s instead of 90s)
+# Zero-Hang Systemd Stop & Start Timeouts (10s graceful termination)
 mkdir -p /etc/systemd/system.conf.d /etc/systemd/user.conf.d
 cat << 'EOF' > /etc/systemd/system.conf.d/00-watchdog-timeout.conf
 [Manager]
@@ -178,13 +178,13 @@ RuntimeWatchdogSec=0
 RebootWatchdogSec=0
 KExecWatchdogSec=0
 ShutdownWatchdogSec=0
-DefaultTimeoutStopSec=5s
+DefaultTimeoutStopSec=10s
 DefaultTimeoutStartSec=10s
 EOF
 
 cat << 'EOF' > /etc/systemd/user.conf.d/00-timeout.conf
 [Manager]
-DefaultTimeoutStopSec=5s
+DefaultTimeoutStopSec=10s
 DefaultTimeoutStartSec=10s
 EOF
 
@@ -207,14 +207,17 @@ EOF
 
 systemctl daemon-reload >/dev/null 2>&1 || true
 
-# Ensure nvidia S0ix, VRAM preservation, watchdog blacklist, MT7921 ASPM & reboot=acpi parameters are in GRUB kernel command line
+# Ensure GRUB timeout is 5s with visible menu, plus watchdog blacklist, MT7921 ASPM & reboot=acpi parameters
 if [[ -f "/etc/default/grub" ]]; then
+    sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /etc/default/grub
+    sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/' /etc/default/grub
     DESIRED_CMDLINE="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"
     CURRENT_CMDLINE=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub | cut -d'=' -f2- | tr -d '"')
-    if [[ "$CURRENT_CMDLINE" != "$DESIRED_CMDLINE" ]]; then
+    if [[ "$CURRENT_CMDLINE" != "$DESIRED_CMDLINE" ]] || grep -q 'GRUB_TIMEOUT=1' /etc/default/grub 2>/dev/null; then
         sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
+    grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
 fi
 
 # Enable NVIDIA power services to cleanly flush VRAM before suspend/hibernate
