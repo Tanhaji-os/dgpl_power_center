@@ -207,17 +207,26 @@ EOF
 
 systemctl daemon-reload >/dev/null 2>&1 || true
 
-# Ensure GRUB timeout is 5s with visible menu, plus watchdog blacklist, MT7921 ASPM & reboot=acpi parameters
+# Ensure GRUB timeout is 0s hidden (instant boot), plus 8250 serial probe skip, audit=0, watchdog blacklist, MT7921 ASPM & reboot=acpi
 if [[ -f "/etc/default/grub" ]]; then
-    sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /etc/default/grub
-    sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/' /etc/default/grub
-    DESIRED_CMDLINE="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"
+    sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+    sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=hidden/' /etc/default/grub
+    sed -i 's/^GRUB_RECORDFAIL_TIMEOUT=.*/GRUB_RECORDFAIL_TIMEOUT=0/' /etc/default/grub
+    DESIRED_CMDLINE="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog 8250.nr_uarts=0 audit=0 modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"
     CURRENT_CMDLINE=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub | cut -d'=' -f2- | tr -d '"')
-    if [[ "$CURRENT_CMDLINE" != "$DESIRED_CMDLINE" ]] || grep -q 'GRUB_TIMEOUT=1' /etc/default/grub 2>/dev/null; then
-        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"/' /etc/default/grub
+    if [[ "$CURRENT_CMDLINE" != "$DESIRED_CMDLINE" ]] || grep -q 'GRUB_TIMEOUT=5' /etc/default/grub 2>/dev/null; then
+        sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 loglevel=3 quiet rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 nowatchdog 8250.nr_uarts=0 audit=0 modprobe.blacklist=sp5100_tco,iTCO_wdt reboot=acpi resume=UUID=8c4b6c04-8350-4497-9349-d677634d6ce9 nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1 mt7921e.disable_aspm=Y"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
-    grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+fi
+
+# High-Speed Initramfs LZ4 Decompression Hardening
+if [[ -f "/etc/mkinitcpio.conf" ]]; then
+    if ! grep -q 'COMPRESSION="lz4"' /etc/mkinitcpio.conf 2>/dev/null; then
+        sed -i 's/^COMPRESSION=.*/COMPRESSION="lz4"/' /etc/mkinitcpio.conf
+        sed -i 's/^COMPRESSION_OPTIONS=.*/COMPRESSION_OPTIONS=(-l -9)/' /etc/mkinitcpio.conf
+        mkinitcpio -P >/dev/null 2>&1 || true
+    fi
 fi
 
 # Enable NVIDIA power services to cleanly flush VRAM before suspend/hibernate
