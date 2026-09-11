@@ -137,6 +137,14 @@ options nvidia "NVreg_DynamicPowerManagement=0x02"
 options nvidia "NVreg_UseKernelSuspendNotifiers=0"
 EOF
 
+# Ensure nvidia.NVreg_UseKernelSuspendNotifiers=0 is in GRUB kernel command line
+if [[ -f "/etc/default/grub" ]]; then
+    if ! grep -q "NVreg_UseKernelSuspendNotifiers=0" /etc/default/grub 2>/dev/null; then
+        sed -i 's/nvidia-drm.modeset=1/nvidia-drm.modeset=1 nvidia.NVreg_UseKernelSuspendNotifiers=0/' /etc/default/grub
+        grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+    fi
+fi
+
 echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
