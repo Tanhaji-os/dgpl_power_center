@@ -113,8 +113,13 @@ SystemMaxUse=50M
 SystemMaxFileSize=10M
 EOF
 fi
+# Disable lock screen on resume for instant desktop access
+if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume false 2>/dev/null || true
+    kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false 2>/dev/null || true
+fi
 
-echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot & systemd-oomd watchdog active.${NC}"
+echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
 echo -e "\n${BOLD}${CYAN}📊 WORKSTATION TELEMETRY POSTURE:${NC}"
