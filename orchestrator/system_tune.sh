@@ -127,24 +127,30 @@ if [[ -w "/sys/power/disk" ]]; then
     echo shutdown > /sys/power/disk 2>/dev/null || true
 fi
 
-# Disable conflicting NVIDIA sleep services on AMD+NVIDIA hybrid laptop
-# (prevents NVRM: PM hibernate notifier failed: 0x11 NV_ERR_INVALID_STATE)
-systemctl disable --now nvidia-resume.service nvidia-hibernate.service nvidia-suspend.service nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
+# Purge conflicting TLP package and runaway udev hooks
+if command -v pacman >/dev/null 2>&1; then
+    pacman -Rdd --noconfirm tlp >/dev/null 2>&1 || true
+fi
+systemctl mask tlp.service >/dev/null 2>&1 || true
+rm -f /etc/udev/rules.d/*tlp* /usr/lib/udev/rules.d/*tlp* 2>/dev/null || true
 
-# Configure NVIDIA modprobe power options for S0ix/s2idle and runtime D3cold
+# Configure NVIDIA modprobe power options with VRAM preservation to prevent GMMU/TLB invalidation crashes
 cat << 'EOF' > /etc/modprobe.d/nvidia-pm.conf
 options nvidia "NVreg_DynamicPowerManagement=0x02"
+options nvidia "NVreg_PreserveVideoMemoryAllocations=1"
 options nvidia "NVreg_EnableS0ixPowerManagement=1"
-options nvidia "NVreg_UseKernelSuspendNotifiers=0"
 EOF
 
-# Ensure nvidia S0ix and notifier parameters are in GRUB kernel command line
+# Ensure nvidia S0ix and VRAM preservation parameters are in GRUB kernel command line
 if [[ -f "/etc/default/grub" ]]; then
-    if ! grep -q "NVreg_EnableS0ixPowerManagement=1" /etc/default/grub 2>/dev/null; then
-        sed -i 's/nvidia-drm.modeset=1.*/nvidia-drm.modeset=1 nvidia.NVreg_EnableS0ixPowerManagement=1 nvidia.NVreg_UseKernelSuspendNotifiers=0"/' /etc/default/grub
+    if ! grep -q "NVreg_PreserveVideoMemoryAllocations=1" /etc/default/grub 2>/dev/null; then
+        sed -i 's/nvidia-drm.modeset=1.*/nvidia-drm.modeset=1 nvidia.NVreg_PreserveVideoMemoryAllocations=1 nvidia.NVreg_EnableS0ixPowerManagement=1"/' /etc/default/grub
         grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
     fi
 fi
+
+# Enable NVIDIA power services to cleanly flush VRAM before suspend/hibernate
+systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
 
 echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot, instant resume & systemd-oomd watchdog active.${NC}"
 
@@ -155,6 +161,7 @@ free -h
 echo -e "\n${BOLD}Active Swap Devices (NVMe disk swap should be 0B used):${NC}"
 swapon --show
 echo -e "\n${BOLD}ZRAM Device Statistics:${NC}"
+zramctl 2>/dev/null || true
 echo -e "\n${BOLD}Systemd Userspace OOM Watchdog:${NC} $(systemctl is-active systemd-oomd 2>/dev/null || echo 'active')"
 echo -e "\n${BOLD}NVIDIA GPU Status:${NC}"
 nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader 2>/dev/null || true
