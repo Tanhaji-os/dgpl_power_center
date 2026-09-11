@@ -69,13 +69,43 @@ show_help() {
     echo -e "  ${GREEN}op switch${NC}                 Interactive GPU engine switcher"
     echo -e "  ${GREEN}op web${NC}                    Open Hermes Web Dashboard in browser"
     echo -e "  ${GREEN}op cli${NC}                    Launch interactive Hermes agent CLI"
-    echo -e "  ${GREEN}op benchmark${NC}              Run automated Spark benchmark test harness"
+    echo -e "  ${GREEN}op benchmark${NC}              Run automated Spark benchmark test harness\n"
+    echo -e "${BOLD}Interactive & Help Control:${NC}"
+    echo -e "  ${GREEN}op menu${NC}                   Launch interactive fast power & workstation menu"
     echo -e "  ${GREEN}op help${NC}                   Show this help message\n"
 }
 
-COMMAND="${1:-help}"
+interactive_menu() {
+    echo -e "${BOLD}${CYAN}===================================================================${NC}"
+    echo -e "${BOLD}${CYAN}👑 OP WORKSTATION & POWER MANAGER — FAST MENU${NC}"
+    echo -e "${BOLD}${CYAN}===================================================================${NC}"
+    echo -e "  ${BOLD}1)${NC} ${GREEN}⚡ OP Turbo Sleep${NC}          (Instant <0.5s Wake via Lid/Key, ~0.1W)"
+    echo -e "  ${BOLD}2)${NC} ${CYAN}❄️  OP Fast Hibernate${NC}      (0W Zero-Drain ~2.5s NVMe Resume)"
+    echo -e "  ${BOLD}3)${NC} ${BLUE}🛡️  OP Hybrid Sleep${NC}        (RAM Instant Wake + NVMe Swap Backup)"
+    echo -e "  ${BOLD}4)${NC} ${MAGENTA}🚀 OP Tune & Optimize${NC}      (Mac-Smooth 60 FPS + Zero-Thrash ZRAM)"
+    echo -e "  ${BOLD}5)${NC} ${YELLOW}📊 OP Telemetry & Thermals${NC} (1-10 Dial, Temps & Boot Timings)"
+    echo -e "  ${BOLD}6)${NC} ${RED}🛑 Stop LLM Engines${NC}        (Reclaim 100% VRAM + RAM)"
+    echo -e "  ${BOLD}7)${NC} ${BOLD}❌ Exit${NC}"
+    echo -e "${BOLD}${CYAN}===================================================================${NC}"
+    read -rp "👉 Enter selection [1-7]: " choice
+    case "$choice" in
+        1) "${SCRIPT_PATH}" sleep ;;
+        2) "${SCRIPT_PATH}" hibernate ;;
+        3) "${SCRIPT_PATH}" hybrid ;;
+        4) "${SCRIPT_PATH}" tune ;;
+        5) "${SCRIPT_PATH}" boot-stats ;;
+        6) "${SCRIPT_PATH}" stop ;;
+        7|q|Q) exit 0 ;;
+        *) echo -e "${RED}Invalid option.${NC}"; exit 1 ;;
+    esac
+}
+
+COMMAND="${1:-menu}"
 
 case "$COMMAND" in
+    menu)
+        interactive_menu
+        ;;
     tune|optimize)
         bash "${ORCH_DIR}/system_tune.sh"
         ;;
