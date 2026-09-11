@@ -97,7 +97,24 @@ if [[ -f "/etc/hosts" ]]; then
     grep -q "hacker-pc" /etc/hosts || echo -e "127.0.0.1\thacker-pc localhost\n::1\t\thacker-pc localhost" >> /etc/hosts
 fi
 
-echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC & systemd-oomd watchdog active.${NC}"
+# 8. Fast Boot & Startup Hygiene Hardening
+# Disable blocking NetworkManager-wait-online service
+if systemctl is-enabled NetworkManager-wait-online.service 2>/dev/null | grep -q "enabled"; then
+    systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
+fi
+# Ensure journal size limit drop-in exists to prevent slow boot journal verification
+if [[ ! -f "/etc/systemd/journald.conf.d/00-limits.conf" ]]; then
+    mkdir -p /etc/systemd/journald.conf.d
+    cat << 'EOF' > /etc/systemd/journald.conf.d/00-limits.conf
+[Journal]
+Storage=persistent
+Compress=yes
+SystemMaxUse=50M
+SystemMaxFileSize=10M
+EOF
+fi
+
+echo -e "${GREEN}✅ Kernel sysctl, input immunity, desktop priorities, Samba IPC, fast boot & systemd-oomd watchdog active.${NC}"
 
 # Live Telemetry & Health Verification
 echo -e "\n${BOLD}${CYAN}📊 WORKSTATION TELEMETRY POSTURE:${NC}"
