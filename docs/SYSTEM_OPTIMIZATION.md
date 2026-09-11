@@ -418,12 +418,20 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
 | **Option B: NVMe Swap Hibernate** | `op hibernate` | Full system powered down, RAM written to `/dev/nvme0n1p1` | **0.0W** (Zero) | **~2.5s** (DMA Resume) | Traveling in laptop bag; weeks of zero battery drain; exact desktop session preserved |
 | **Hybrid Sleep** | `op hybrid` | Writes state to NVMe swap AND keeps RAM alive | ~0.1W $\to$ 0.0W | **< 0.5s** (or 2.5s if drained) | Best of both worlds: instant wake if battery remains, 0% data loss if battery drains to 0% |
 
+#### Forensic Root Cause & Hibernation Hardening
+- **Kernel Image Size Ceiling (`/sys/power/image_size`)**: By default, Linux limits image pre-allocation to ~40% of RAM (~2.68GB on 7GB host). When active memory exceeded 2.68GB, the kernel failed with `-ENOMEM` (*Cannot allocate memory*) and aborted back to the desktop without powering off. Configured `/etc/tmpfiles.d/00-hibernation.conf` with `w /sys/power/image_size - - - - 0` to uncap image preallocation to the full 8.0GB NVMe swap partition (`/dev/nvme0n1p1`).
+- **ACPI S4 Power-Off Mode (`/sys/power/disk`)**: Configured `/sys/power/disk = shutdown` via systemd sleep drop-in `/etc/systemd/sleep.conf.d/00-custom.conf` and tmpfiles to guarantee complete 0.0W hardware power-off (fans, LEDs, display disabled).
+- **Session Freeze Enforcement**: Added `SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true` to prevent userland memory churn during snapshot creation.
+- **Lock Screen Bypass on Wake/Resume**: Configured `~/.config/kscreenlockerrc` with `[Daemon] LockOnResume=false` and `Autolock=false` to bypass the KDE Plasma password prompt and return straight to the active desktop session upon wake or resume.
 - **NVIDIA VRAM State Persistence**: Enabled `nvidia-suspend.service`, `nvidia-hibernate.service`, and `nvidia-resume.service` with driver parameter `PreserveVideoMemoryAllocations: 2` to guarantee zero graphical glitches, zero Wayland crashes, and full GPU VRAM restoration across sleep and resume cycles.
-- **OP Master CLI Shortcuts**:
-  - `op sleep` / `op suspend`: Instant Mac-style sleep.
-  - `op hibernate`: Zero-power NVMe swap hibernation.
-  - `op hybrid`: Instant wake + NVMe safety snapshot.
-  - `op boot-stats` / `op fast-status`: Live boot time analysis, critical-chain bottlenecks, and swap/power telemetry.
+
+#### Desktop & CLI Integration
+- **KDE Plasma Application Shortcuts (`~/.local/share/applications/`)**:
+  - `op-sleep.desktop` $\to$ **⚡ OP Turbo Sleep (Instant <0.5s Wake)**
+  - `op-hibernate.desktop` $\to$ **❄️ OP Fast Hibernate (0W Zero-Drain ~2.5s)**
+  - `op-hybrid.desktop` $\to$ **🛡️ OP Hybrid Sleep (Dual Safety Snapshot)**
+  - `op-power-telemetry.desktop` $\to$ **👑 OP Power Dial & Boot Telemetry**
+- **Interactive Terminal Menu (`op` / `op menu`)**: Launch an interactive ANSI arrow-key menu to trigger sleep, hibernate, hybrid-sleep, tuning, and telemetry with 1 keystroke.
 
 ---
 
