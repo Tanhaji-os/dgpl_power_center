@@ -419,11 +419,12 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
 | **Hybrid Sleep** | `op hybrid` | Writes state to NVMe swap AND keeps RAM alive | ~0.1W $\to$ 0.0W | **< 0.5s** (or 2.5s if drained) | Best of both worlds: instant wake if battery remains, 0% data loss if battery drains to 0% |
 
 #### Forensic Root Cause & Hibernation Hardening
+- **Runaway TLP Udev Loop Purge**: Discovered that orphaned `tlp` udev rules were executing `tlp auto` every second during shutdown transitions, thrashing and blocking systemd targets. Completely uninstalled and purged `tlp` (`pacman -Rdd tlp`) and deleted all `/usr/lib/udev/rules.d/*tlp*` files.
+- **NVIDIA GMMU/TLB Invalidation Crash Fix**: Resolved kernel crash (`NVRM: kgmmuInvalidateTlb_GM107: TLB invalidation failed`) on SDDM display server shutdown by configuring `NVreg_PreserveVideoMemoryAllocations=1` and `NVreg_EnableS0ixPowerManagement=1` in `/etc/modprobe.d/nvidia-pm.conf` and GRUB kernel cmdline, and binding `nvidia-suspend.service` and `nvidia-hibernate.service` to cleanly flush VRAM before PCIe links power down.
 - **Kernel Image Size Ceiling (`/sys/power/image_size`)**: By default, Linux limits image pre-allocation to ~40% of RAM (~2.68GB on 7GB host). When active memory exceeded 2.68GB, the kernel failed with `-ENOMEM` (*Cannot allocate memory*) and aborted back to the desktop without powering off. Configured `/etc/tmpfiles.d/00-hibernation.conf` with `w /sys/power/image_size - - - - 0` to uncap image preallocation to the full 8.0GB NVMe swap partition (`/dev/nvme0n1p1`).
 - **ACPI S4 Power-Off Mode (`/sys/power/disk`)**: Configured `/sys/power/disk = shutdown` via systemd sleep drop-in `/etc/systemd/sleep.conf.d/00-custom.conf` and tmpfiles to guarantee complete 0.0W hardware power-off (fans, LEDs, display disabled).
 - **Session Freeze Enforcement**: Added `SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=true` to prevent userland memory churn during snapshot creation.
 - **Lock Screen Bypass on Wake/Resume**: Configured `~/.config/kscreenlockerrc` with `[Daemon] LockOnResume=false` and `Autolock=false` to bypass the KDE Plasma password prompt and return straight to the active desktop session upon wake or resume.
-- **NVIDIA VRAM State Persistence**: Enabled `nvidia-suspend.service`, `nvidia-hibernate.service`, and `nvidia-resume.service` with driver parameter `PreserveVideoMemoryAllocations: 2` to guarantee zero graphical glitches, zero Wayland crashes, and full GPU VRAM restoration across sleep and resume cycles.
 
 #### Desktop & CLI Integration
 - **KDE Plasma Application Shortcuts (`~/.local/share/applications/`)**:
