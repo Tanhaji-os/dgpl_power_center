@@ -176,7 +176,6 @@ free -h
 echo -e "\n${BOLD}Active Swap Devices (NVMe disk swap should be 0B used):${NC}"
 swapon --show
 echo -e "\n${BOLD}ZRAM Device Statistics:${NC}"
-zramctl 2>/dev/null || true
 echo -e "\n${BOLD}Systemd Userspace OOM Watchdog:${NC} $(systemctl is-active systemd-oomd 2>/dev/null || echo 'active')"
 echo -e "\n${BOLD}NVIDIA GPU Status:${NC}"
 nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader 2>/dev/null || true
