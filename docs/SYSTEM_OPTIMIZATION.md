@@ -439,6 +439,7 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
   - **Legacy Serial Port Probe Skip**: Added `8250.nr_uarts=0` in GRUB cmdline to eliminate 4.85s of non-existent serial port polling (`ttyS0-S3`).
   - **Global Menu Bar Removal**: Removed `org.kde.plasma.appmenu` from top panel and set `ApplicationMenu Type=None` in `kdeglobals` for clean window-level menu handling.
   - **Dual-Panel Auto-Hide (`panelVisibility=1`)**: Configured both Top Menu / Status Bar and Bottom IconTasks Dock with native auto-hide for 100% immersive full-screen workspace.
+  - **Transparent Liquid Glass UI (`Liquid-Glass-Dark`)**: Custom high-transparency frosted glass desktop theme with KWin GPU blur (`hint-apply-blur`, `BlurStrength=15`, `Contrast=1.4`, `Saturation=1.7`), glowing liquid cyan (`#00e5ff`) and magenta (`#d500f9`) mouseover/scroll animations across buttons, meters, and status widgets.
 
 #### Desktop & CLI Integration
 - **KDE Plasma Application Shortcuts (`~/.local/share/applications/`)**:
