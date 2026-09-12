@@ -113,12 +113,13 @@ SystemMaxUse=50M
 SystemMaxFileSize=10M
 EOF
 fi
-# Disable lock screen on resume & disable animated KDE splash screen for instant desktop render
+# Disable lock screen on resume, disable animated KDE splash & disable top global menu bar
 if command -v kwriteconfig6 >/dev/null 2>&1; then
     kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume false 2>/dev/null || true
     kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false 2>/dev/null || true
     kwriteconfig6 --file ksplashrc --group KSplash --key Engine None 2>/dev/null || true
     kwriteconfig6 --file ksplashrc --group KSplash --key Theme None 2>/dev/null || true
+    kwriteconfig6 --file kdeglobals --group ApplicationMenu --key Type None 2>/dev/null || true
 fi
 
 # Ensure user-level RClone mounts run in non-blocking asynchronous mode (Type=simple)
