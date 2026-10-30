@@ -1,0 +1,713 @@
+#!/usr/bin/env python3
+"""
+==============================================================================
+👑 OP POWER WIDGET — Liquid-Glass Power Control Center (PyQt5/PyQt6)
+==============================================================================
+Tuned for KDE Plasma 6 Wayland on AMD Ryzen 5 7535HS + NVIDIA RTX 2050.
+Features:
+  - Frosted translucent glass UI with glowing neon accents
+  - System Tray applet with live status and one-click toggle
+  - 1-10 Calibrated Power Slider & Quick Presets (Ultra, Eco, Auto, AC Max)
+  - Display Refresh Rate Controller (Auto 40Hz <=80%, Force 60Hz, Force 40Hz)
+  - Wi-Fi Power Save (Force ON/OFF/Auto) & Wi-Fi Radio Toggle + Idle Suggestion
+  - Bluetooth Radio Hardware Cut
+  - GPU Process Inspector & One-Click D3cold Cleaner (0.0W Sleep Gate)
+  - Real-Time Hardware Telemetry (Battery Discharge, CPU & GPU Watts/Temps)
+==============================================================================
+"""
+
+import sys
+import os
+import json
+import subprocess
+from pathlib import Path
+
+# Dual PyQt6 / PyQt5 Compatibility Layer
+try:
+    from PyQt6.QtWidgets import (
+        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider,
+        QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
+        QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
+    )
+    from PyQt6.QtCore import Qt, QTimer, QPoint
+    from PyQt6.QtGui import QIcon, QColor, QFont, QCursor, QPixmap, QPainter, QBrush, QPen
+    QT_VERSION = 6
+except ImportError:
+    from PyQt5.QtWidgets import (
+        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider,
+        QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
+        QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
+    )
+    from PyQt5.QtCore import Qt, QTimer, QPoint
+    from PyQt5.QtGui import QIcon, QColor, QFont, QCursor, QPixmap, QPainter, QBrush, QPen
+    QT_VERSION = 5
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+POWER_TUNE = SCRIPT_DIR / "power_tune.sh"
+
+def run_cmd(cmd_list):
+    """Execute command synchronously and return stdout."""
+    try:
+        res = subprocess.run(cmd_list, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+        return res.stdout.strip()
+    except Exception:
+        return ""
+
+def run_sudo_tune(*args):
+    """Execute power_tune.sh via sudo without password."""
+    cmd = ["sudo", "-n", str(POWER_TUNE)] + list(args)
+    return run_cmd(cmd)
+
+class LiquidGlassCard(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("""
+            QFrame {
+                background-color: rgba(22, 25, 38, 0.75);
+                border: 1px solid rgba(0, 229, 255, 0.18);
+                border-radius: 12px;
+            }
+        """)
+
+class PowerControlWidget(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.init_window_flags()
+        self.init_ui()
+        self.init_tray()
+        self.init_timer()
+        self.update_telemetry()
+
+    def init_window_flags(self):
+        if QT_VERSION == 6:
+            self.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint |
+                Qt.WindowType.WindowStaysOnTopHint |
+                Qt.WindowType.Tool
+            )
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        else:
+            self.setWindowFlags(
+                Qt.FramelessWindowHint |
+                Qt.WindowStaysOnTopHint |
+                Qt.Tool
+            )
+            self.setAttribute(Qt.WA_TranslucentBackground)
+
+        self.resize(460, 680)
+        self.center_on_screen()
+
+        # Dragging mechanics
+        self.old_pos = None
+
+    def mousePressEvent(self, event):
+        if event.button() == (Qt.MouseButton.LeftButton if QT_VERSION == 6 else Qt.LeftButton):
+            self.old_pos = event.globalPosition().toPoint() if QT_VERSION == 6 else event.globalPos()
+
+    def mouseMoveEvent(self, event):
+        if self.old_pos:
+            current_pos = event.globalPosition().toPoint() if QT_VERSION == 6 else event.globalPos()
+            delta = current_pos - self.old_pos
+            self.move(self.pos() + delta)
+            self.old_pos = current_pos
+
+    def mouseReleaseEvent(self, event):
+        self.old_pos = None
+
+    def center_on_screen(self):
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            # Position near bottom right (above taskbar)
+            x = geo.right() - self.width() - 24
+            y = geo.bottom() - self.height() - 48
+            self.move(x, y)
+
+    def init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(12, 12, 12, 12)
+
+        # Outer Glass Container
+        self.container = QFrame(self)
+        self.container.setStyleSheet("""
+            QFrame#MainContainer {
+                background-color: rgba(14, 16, 24, 0.94);
+                border: 1px solid rgba(0, 229, 255, 0.35);
+                border-radius: 18px;
+            }
+        """)
+        self.container.setObjectName("MainContainer")
+        
+        # Subtle Drop Shadow
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(32)
+        shadow.setColor(QColor(0, 229, 255, 60))
+        shadow.setOffset(0, 4)
+        self.container.setGraphicsEffect(shadow)
+
+        container_layout = QVBoxLayout(self.container)
+        container_layout.setContentsMargins(16, 16, 16, 16)
+        container_layout.setSpacing(12)
+
+        # 1. Header Bar
+        header = QHBoxLayout()
+        title_label = QLabel("👑 OP POWER CONTROL", self)
+        title_label.setStyleSheet("color: #00e5ff; font-weight: bold; font-size: 14px; letter-spacing: 1px;")
+
+        self.power_src_badge = QLabel("🔌 AC", self)
+        self.power_src_badge.setStyleSheet("""
+            background-color: rgba(0, 230, 118, 0.15);
+            color: #00e676;
+            border: 1px solid #00e676;
+            border-radius: 10px;
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: bold;
+        """)
+
+        close_btn = QPushButton("✕", self)
+        close_btn.setFixedSize(24, 24)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(255, 255, 255, 0.08);
+                color: #8e92a8;
+                border-radius: 12px;
+                border: none;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: rgba(255, 23, 68, 0.3);
+                color: #ff1744;
+            }
+        """)
+        close_btn.clicked.connect(self.hide)
+
+        header.addWidget(title_label)
+        header.addStretch()
+        header.addWidget(self.power_src_badge)
+        header.addWidget(close_btn)
+        container_layout.addLayout(header)
+
+        # 2. Live Telemetry Strip
+        telemetry_card = LiquidGlassCard(self)
+        tele_layout = QHBoxLayout(telemetry_card)
+        tele_layout.setContentsMargins(12, 10, 12, 10)
+
+        # CPU Metric
+        cpu_box = QVBoxLayout()
+        cpu_box.setSpacing(2)
+        cpu_title = QLabel("🔥 CPU", self)
+        cpu_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.cpu_val = QLabel("--°C | -- GHz", self)
+        self.cpu_val.setStyleSheet("color: #ffffff; font-size: 11px; font-weight: bold;")
+        cpu_box.addWidget(cpu_title)
+        cpu_box.addWidget(self.cpu_val)
+
+        # GPU Metric
+        gpu_box = QVBoxLayout()
+        gpu_box.setSpacing(2)
+        gpu_title = QLabel("🎮 NVIDIA RTX", self)
+        gpu_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.gpu_val = QLabel("-- W (D3)", self)
+        self.gpu_val.setStyleSheet("color: #ffffff; font-size: 11px; font-weight: bold;")
+        gpu_box.addWidget(gpu_title)
+        gpu_box.addWidget(self.gpu_val)
+
+        # Discharge / Battery Metric
+        bat_box = QVBoxLayout()
+        bat_box.setSpacing(2)
+        bat_title = QLabel("🔋 BATTERY", self)
+        bat_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.bat_val = QLabel("100% (0.0W)", self)
+        self.bat_val.setStyleSheet("color: #ffffff; font-size: 11px; font-weight: bold;")
+        bat_box.addWidget(bat_title)
+        bat_box.addWidget(self.bat_val)
+
+        tele_layout.addLayout(cpu_box)
+        tele_layout.addLayout(gpu_box)
+        tele_layout.addLayout(bat_box)
+        container_layout.addWidget(telemetry_card)
+
+        # 3. 1–10 Calibrated Power Slider Bar
+        dial_card = LiquidGlassCard(self)
+        dial_layout = QVBoxLayout(dial_card)
+        dial_layout.setContentsMargins(12, 10, 12, 10)
+        dial_layout.setSpacing(6)
+
+        dial_header = QHBoxLayout()
+        dial_title = QLabel("⚡ POWER SCALING DIAL", self)
+        dial_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.dial_level_label = QLabel("Level 5: Eco (~5.0W)", self)
+        self.dial_level_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+        dial_header.addWidget(dial_title)
+        dial_header.addStretch()
+        dial_header.addWidget(self.dial_level_label)
+        dial_layout.addLayout(dial_header)
+
+        # Slider
+        if QT_VERSION == 6:
+            self.power_slider = QSlider(Qt.Orientation.Horizontal, self)
+        else:
+            self.power_slider = QSlider(Qt.Horizontal, self)
+        self.power_slider.setRange(1, 10)
+        self.power_slider.setValue(5)
+        self.power_slider.setTickPosition(QSlider.TickPosition.TicksBelow if QT_VERSION == 6 else QSlider.TicksBelow)
+        self.power_slider.setTickInterval(1)
+        self.power_slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(255, 255, 255, 0.12);
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00e5ff, stop:1 #d500f9);
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #ffffff;
+                border: 2px solid #00e5ff;
+                width: 16px;
+                margin-top: -5px;
+                margin-bottom: -5px;
+                border-radius: 8px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: #00e5ff;
+                border: 2px solid #ffffff;
+            }
+        """)
+        self.power_slider.valueChanged.connect(self.on_slider_change)
+        dial_layout.addWidget(self.power_slider)
+
+        # Quick Preset Buttons
+        presets_layout = QHBoxLayout()
+        presets_layout.setSpacing(6)
+
+        btn_ultra = self.create_pill_btn("⚡ Ultra", "#d500f9", lambda: self.set_mode("ultra"))
+        btn_eco = self.create_pill_btn("🍃 Eco (L5)", "#00e676", lambda: self.set_mode("5"))
+        btn_auto = self.create_pill_btn("🔄 Auto", "#00e5ff", lambda: self.set_mode("auto"))
+        btn_ac = self.create_pill_btn("🔥 AC Max", "#ff1744", lambda: self.set_mode("10"))
+
+        presets_layout.addWidget(btn_ultra)
+        presets_layout.addWidget(btn_eco)
+        presets_layout.addWidget(btn_auto)
+        presets_layout.addWidget(btn_ac)
+        dial_layout.addLayout(presets_layout)
+
+        container_layout.addWidget(dial_card)
+
+        # 4. Display Refresh Rate Controller
+        display_card = LiquidGlassCard(self)
+        disp_layout = QVBoxLayout(display_card)
+        disp_layout.setContentsMargins(12, 10, 12, 10)
+        disp_layout.setSpacing(6)
+
+        disp_header = QHBoxLayout()
+        disp_title = QLabel("🖥️ DISPLAY REFRESH RATE", self)
+        disp_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.disp_status_label = QLabel("60 Hz (Auto)", self)
+        self.disp_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+        disp_header.addWidget(disp_title)
+        disp_header.addStretch()
+        disp_header.addWidget(self.disp_status_label)
+        disp_layout.addLayout(disp_header)
+
+        disp_btns = QHBoxLayout()
+        disp_btns.setSpacing(6)
+        btn_disp_auto = self.create_pill_btn("🔄 Auto (40Hz ≤80%)", "#00e5ff", lambda: self.set_refresh("auto"))
+        btn_disp_60 = self.create_pill_btn("⬆️ Force 60Hz", "#00e676", lambda: self.set_refresh("60"))
+        btn_disp_40 = self.create_pill_btn("⬇️ Force 40Hz", "#ff9100", lambda: self.set_refresh("40"))
+        disp_btns.addWidget(btn_disp_auto)
+        disp_btns.addWidget(btn_disp_60)
+        disp_btns.addWidget(btn_disp_40)
+        disp_layout.addLayout(disp_btns)
+        container_layout.addWidget(display_card)
+
+        # 5. Networking & Radio Controller (Wi-Fi & Bluetooth)
+        radio_card = LiquidGlassCard(self)
+        radio_layout = QVBoxLayout(radio_card)
+        radio_layout.setContentsMargins(12, 10, 12, 10)
+        radio_layout.setSpacing(6)
+
+        radio_header = QHBoxLayout()
+        radio_title = QLabel("📶 NETWORKING & RADIOS", self)
+        radio_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.radio_status_label = QLabel("PS: Auto | BT: On", self)
+        self.radio_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+        radio_header.addWidget(radio_title)
+        radio_header.addStretch()
+        radio_header.addWidget(self.radio_status_label)
+        radio_layout.addLayout(radio_header)
+
+        # Wi-Fi Power Save Row
+        wifi_ps_layout = QHBoxLayout()
+        wifi_ps_label = QLabel("Wi-Fi PS:", self)
+        wifi_ps_label.setStyleSheet("color: #ffffff; font-size: 11px;")
+        btn_wf_on = self.create_pill_btn("Force ON", "#00e676", lambda: self.set_wifi_ps("on"))
+        btn_wf_off = self.create_pill_btn("Force OFF", "#ff1744", lambda: self.set_wifi_ps("off"))
+        btn_wf_auto = self.create_pill_btn("Auto", "#00e5ff", lambda: self.set_wifi_ps("auto"))
+        wifi_ps_layout.addWidget(wifi_ps_label)
+        wifi_ps_layout.addWidget(btn_wf_on)
+        wifi_ps_layout.addWidget(btn_wf_off)
+        wifi_ps_layout.addWidget(btn_wf_auto)
+        radio_layout.addLayout(wifi_ps_layout)
+
+        # Wi-Fi Radio & Bluetooth Toggles
+        radio_toggles = QHBoxLayout()
+        self.btn_wifi_radio = self.create_pill_btn("📶 Wi-Fi Radio: ON", "#00e5ff", self.toggle_wifi_radio)
+        self.btn_bt = self.create_pill_btn("📶 Bluetooth: ON", "#00e5ff", self.toggle_bluetooth)
+        radio_toggles.addWidget(self.btn_wifi_radio)
+        radio_toggles.addWidget(self.btn_bt)
+        radio_layout.addLayout(radio_toggles)
+
+        # Idle Suggestion Box (Hidden by default, shown if disconnected)
+        self.suggestion_banner = QLabel("💡 Wi-Fi Disconnected: Turn Radio Off to save ~1.0W!", self)
+        self.suggestion_banner.setStyleSheet("""
+            background-color: rgba(255, 145, 0, 0.15);
+            color: #ff9100;
+            border: 1px solid rgba(255, 145, 0, 0.3);
+            border-radius: 8px;
+            padding: 4px 8px;
+            font-size: 10px;
+        """)
+        self.suggestion_banner.setVisible(False)
+        radio_layout.addWidget(self.suggestion_banner)
+
+        container_layout.addWidget(radio_card)
+
+        # 6. Discrete GPU Cleaner & Sleep Gate
+        gpu_card = LiquidGlassCard(self)
+        gpu_layout = QVBoxLayout(gpu_card)
+        gpu_layout.setContentsMargins(12, 10, 12, 10)
+        gpu_layout.setSpacing(6)
+
+        gpu_head = QHBoxLayout()
+        gpu_head_title = QLabel("🎮 DISCRETE GPU GATE", self)
+        gpu_head_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.gpu_d3_badge = QLabel("D3cold: Unknown", self)
+        self.gpu_d3_badge.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+        gpu_head.addWidget(gpu_head_title)
+        gpu_head.addStretch()
+        gpu_head.addWidget(self.gpu_d3_badge)
+        gpu_layout.addLayout(gpu_head)
+
+        self.gpu_apps_label = QLabel("GPU Apps: Scanning...", self)
+        self.gpu_apps_label.setStyleSheet("color: #ffffff; font-size: 11px;")
+        gpu_layout.addWidget(self.gpu_apps_label)
+
+        gpu_action_btns = QHBoxLayout()
+        self.btn_clean_gpu = self.create_pill_btn("🧹 Clean & Sleep (0W)", "#ff1744", self.on_clean_gpu_clicked)
+        self.btn_allow_gpu = self.create_pill_btn("🎮 Allow Compute", "#00e676", self.on_allow_gpu_clicked)
+        gpu_action_btns.addWidget(self.btn_clean_gpu)
+        gpu_action_btns.addWidget(self.btn_allow_gpu)
+        gpu_layout.addLayout(gpu_action_btns)
+
+        container_layout.addWidget(gpu_card)
+
+        main_layout.addWidget(self.container)
+
+    def create_pill_btn(self, text, accent_color, callback):
+        btn = QPushButton(text, self)
+        btn.setFixedHeight(28)
+        btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.06);
+                color: #ffffff;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 8px;
+                font-size: 11px;
+                font-weight: 500;
+                padding: 0 8px;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.12);
+                border: 1px solid {accent_color};
+                color: {accent_color};
+            }}
+            QPushButton:pressed {{
+                background-color: {accent_color};
+                color: #000000;
+                font-weight: bold;
+            }}
+        """)
+        btn.clicked.connect(callback)
+        return btn
+
+    def init_tray(self):
+        self.tray_icon = QSystemTrayIcon(self)
+        self.tray_icon.setIcon(self.create_dynamic_tray_icon(100, True))
+        self.tray_icon.setToolTip("👑 OP Power Control Center")
+
+        tray_menu = QMenu()
+        tray_menu.setStyleSheet("""
+            QMenu {
+                background-color: #12141f;
+                color: #ffffff;
+                border: 1px solid #00e5ff;
+                border-radius: 8px;
+                padding: 4px;
+            }
+            QMenu::item:selected {
+                background-color: #00e5ff;
+                color: #000000;
+                font-weight: bold;
+                border-radius: 4px;
+            }
+        """)
+
+        action_show = tray_menu.addAction("👑 Open Power Control")
+        action_show.triggered.connect(self.toggle_window)
+
+        tray_menu.addSeparator()
+        action_ultra = tray_menu.addAction("⚡ Ultra-Saving Mode")
+        action_ultra.triggered.connect(lambda: self.set_mode("ultra"))
+
+        action_eco = tray_menu.addAction("🍃 Balanced Eco (L5)")
+        action_eco.triggered.connect(lambda: self.set_mode("5"))
+
+        action_auto = tray_menu.addAction("🔄 Dynamic Auto Profile")
+        action_auto.triggered.connect(lambda: self.set_mode("auto"))
+
+        action_ac = tray_menu.addAction("🔥 AC Max Unleashed (L10)")
+        action_ac.triggered.connect(lambda: self.set_mode("10"))
+
+        tray_menu.addSeparator()
+        action_clean = tray_menu.addAction("🧹 Clean GPU & Sleep (0W)")
+        action_clean.triggered.connect(self.on_clean_gpu_clicked)
+
+        tray_menu.addSeparator()
+        action_quit = tray_menu.addAction("✕ Quit Widget")
+        action_quit.triggered.connect(QApplication.instance().quit)
+
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.activated.connect(self.on_tray_activated)
+        self.tray_icon.show()
+
+    def create_dynamic_tray_icon(self, pct, is_ac):
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(QColor(0, 0, 0, 0))
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing if QT_VERSION == 6 else QPainter.Antialiasing)
+
+        color = QColor(0, 230, 118) if is_ac else (QColor(0, 229, 255) if pct > 30 else QColor(255, 23, 68))
+        painter.setPen(QPen(color, 2))
+        painter.setBrush(QBrush(QColor(18, 20, 31, 220)))
+        painter.drawRoundedRect(2, 2, 28, 28, 8, 8)
+
+        painter.setPen(QColor(255, 255, 255))
+        font = QFont("Sans Serif", 8, QFont.Weight.Bold if QT_VERSION == 6 else QFont.Bold)
+        painter.setFont(font)
+        text = "AC" if is_ac else f"{pct}"
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter if QT_VERSION == 6 else Qt.AlignCenter, text)
+        painter.end()
+
+        return QIcon(pixmap)
+
+    def on_tray_activated(self, reason):
+        if reason == (QSystemTrayIcon.ActivationReason.Trigger if QT_VERSION == 6 else QSystemTrayIcon.Trigger):
+            self.toggle_window()
+
+    def toggle_window(self):
+        if self.isVisible():
+            self.hide()
+        else:
+            self.center_on_screen()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            self.update_telemetry()
+
+    def init_timer(self):
+        self.timer = QTimer(self)
+        self.timer.setInterval(2500) # Poll every 2.5 seconds
+        self.timer.timeout.connect(self.update_telemetry)
+        self.timer.start()
+
+    def update_telemetry(self):
+        # 1. AC & Battery Status
+        ac_online = False
+        for ps in Path("/sys/class/power_supply").glob("A*"):
+            online_f = ps / "online"
+            if online_f.exists():
+                ac_online = (online_f.read_text().strip() == "1")
+                break
+
+        bat_cap = 100
+        p_watts = "0.0W"
+        for bat in Path("/sys/class/power_supply").glob("BAT*"):
+            cap_f = bat / "capacity"
+            if cap_f.exists():
+                bat_cap = int(cap_f.read_text().strip())
+            p_f = bat / "power_now"
+            if p_f.exists():
+                val = int(p_f.read_text().strip())
+                if val > 0:
+                    p_watts = f"{val / 1000000:.1f}W"
+            break
+
+        if ac_online:
+            self.power_src_badge.setText("🔌 AC Power")
+            self.power_src_badge.setStyleSheet("background-color: rgba(0, 230, 118, 0.15); color: #00e676; border: 1px solid #00e676; border-radius: 10px; padding: 3px 8px; font-size: 11px; font-weight: bold;")
+            self.bat_val.setText(f"{bat_cap}% · Plugged")
+        else:
+            self.power_src_badge.setText("🔋 Battery")
+            self.power_src_badge.setStyleSheet("background-color: rgba(255, 145, 0, 0.15); color: #ff9100; border: 1px solid #ff9100; border-radius: 10px; padding: 3px 8px; font-size: 11px; font-weight: bold;")
+            self.bat_val.setText(f"{bat_cap}% · {p_watts}")
+
+        self.tray_icon.setIcon(self.create_dynamic_tray_icon(bat_cap, ac_online))
+
+        # 2. CPU Telemetry
+        cpu_temp = "N/A"
+        for h in Path("/sys/class/hwmon").glob("hwmon*/temp1_input"):
+            name_f = h.parent / "name"
+            if name_f.exists() and name_f.read_text().strip() in ["k10temp", "coretemp"]:
+                val = int(h.read_text().strip())
+                cpu_temp = f"{val // 1000}°C"
+                break
+        
+        freq_ghz = "N/A"
+        freq_f = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+        if freq_f.exists():
+            freq_ghz = f"{int(freq_f.read_text().strip()) / 1000000:.1f} GHz"
+        self.cpu_val.setText(f"{cpu_temp} | {freq_ghz}")
+
+        # 3. GPU Telemetry
+        gpu_stat = "unknown"
+        gpu_f = Path("/sys/bus/pci/devices/0000:01:00.0/power/runtime_status")
+        if gpu_f.exists():
+            gpu_stat = gpu_f.read_text().strip()
+
+        gpu_watts = "0.0W" if gpu_stat == "suspended" else "Active"
+        if gpu_stat == "suspended":
+            self.gpu_val.setText("0.0W (D3cold)")
+            self.gpu_val.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+            self.gpu_d3_badge.setText("🟢 D3cold (0.0W)")
+            self.gpu_d3_badge.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+        else:
+            self.gpu_val.setText("Active (~4W)")
+            self.gpu_val.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
+            self.gpu_d3_badge.setText("🟠 Active (Awake)")
+            self.gpu_d3_badge.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
+
+        # 4. Display Refresh Telemetry
+        ref_override = Path("/run/op-refresh-override")
+        ref_over_val = ref_override.read_text().strip() if ref_override.exists() else "auto"
+        ref_rate = Path("/run/op-refresh-rate")
+        cur_hz = ref_rate.read_text().strip() if ref_rate.exists() else "60"
+        self.disp_status_label.setText(f"{cur_hz} Hz ({ref_over_val})")
+
+        # 5. Radio Telemetry (Wi-Fi PS, Wi-Fi Radio, BT)
+        wf_ps = "auto"
+        wf_ps_f = Path("/run/op-wifi-override")
+        if wf_ps_f.exists():
+            wf_ps = wf_ps_f.read_text().strip()
+        
+        bt_blocked = False
+        rf_out = run_cmd(["rfkill", "list", "bluetooth"])
+        if "Soft blocked: yes" in rf_out:
+            bt_blocked = True
+        
+        self.radio_status_label.setText(f"PS: {wf_ps} | BT: {'Off' if bt_blocked else 'On'}")
+        self.btn_bt.setText(f"📶 Bluetooth: {'OFF' if bt_blocked else 'ON'}")
+        self.btn_bt.setStyleSheet(f"border-color: {'#ff1744' if bt_blocked else '#00e676'}; color: {'#ff1744' if bt_blocked else '#00e676'};")
+
+        # Wi-Fi disconnected check
+        dev_out = run_cmd(["nmcli", "-t", "-f", "DEVICE,STATE", "dev"])
+        if "wlo1:disconnected" in dev_out:
+            self.suggestion_banner.setVisible(True)
+        else:
+            self.suggestion_banner.setVisible(False)
+
+        # 6. GPU Apps Scan
+        raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
+        try:
+            gpu_apps = json.loads(raw_gpu_apps)
+            if len(gpu_apps) == 0:
+                self.gpu_apps_label.setText("✅ No compute apps on GPU · D3cold Sleep Ready")
+                self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
+            else:
+                names = ", ".join([f"{a['name']}({a['pid']})" for a in gpu_apps[:2]])
+                if len(gpu_apps) > 2:
+                    names += f" +{len(gpu_apps)-2} more"
+                self.gpu_apps_label.setText(f"⚠️ {len(gpu_apps)} Apps holding GPU: {names}")
+                self.gpu_apps_label.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
+        except Exception:
+            self.gpu_apps_label.setText("GPU Apps: Clean")
+
+    def on_slider_change(self, val):
+        self.dial_level_label.setText(f"Level {val}")
+        self.set_mode(str(val))
+
+    def set_mode(self, mode):
+        run_sudo_tune(mode)
+        if mode.isdigit():
+            self.power_slider.blockSignals(True)
+            self.power_slider.setValue(int(mode))
+            self.power_slider.blockSignals(False)
+            self.dial_level_label.setText(f"Level {mode}")
+        elif mode == "ultra":
+            self.power_slider.blockSignals(True)
+            self.power_slider.setValue(1)
+            self.power_slider.blockSignals(False)
+            self.dial_level_label.setText("⚡ Ultra-Saving (<2.5W)")
+        elif mode == "auto":
+            self.dial_level_label.setText("🔄 Dynamic Auto")
+        self.update_telemetry()
+
+    def set_refresh(self, hz):
+        run_sudo_tune("refresh", hz)
+        self.update_telemetry()
+
+    def set_wifi_ps(self, val):
+        run_sudo_tune("wifi", val)
+        self.update_telemetry()
+
+    def toggle_wifi_radio(self):
+        dev_out = run_cmd(["nmcli", "radio", "wifi"])
+        new_mode = "off" if "enabled" in dev_out else "on"
+        run_sudo_tune("wifi-radio", new_mode)
+        self.btn_wifi_radio.setText(f"📶 Wi-Fi Radio: {new_mode.upper()}")
+        self.update_telemetry()
+
+    def toggle_bluetooth(self):
+        run_sudo_tune("bt", "toggle")
+        self.update_telemetry()
+
+    def on_clean_gpu_clicked(self):
+        # Scan first to ask user confirmation
+        raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
+        try:
+            gpu_apps = json.loads(raw_gpu_apps)
+        except Exception:
+            gpu_apps = []
+
+        if len(gpu_apps) > 0:
+            app_list_str = "\n".join([f"• {a['name']} (PID: {a['pid']})" for a in gpu_apps])
+            msg = f"The following processes are holding the NVIDIA RTX 2050 GPU awake:\n\n{app_list_str}\n\nTerminate them to allow 0.0W D3cold sleep?"
+            reply = QMessageBox.question(self, "🧹 Clean GPU Confirmation", msg,
+                                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No if QT_VERSION == 6
+                                         else QMessageBox.Yes | QMessageBox.No)
+            if reply != (QMessageBox.StandardButton.Yes if QT_VERSION == 6 else QMessageBox.Yes):
+                return
+
+        run_sudo_tune("gpu", "clean")
+        self.update_telemetry()
+
+    def on_allow_gpu_clicked(self):
+        run_sudo_tune("gpu", "allow")
+        self.update_telemetry()
+
+def main():
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+
+    widget = PowerControlWidget()
+    # Initially hidden in system tray (click tray to toggle)
+    if "--show" in sys.argv:
+        widget.show()
+
+    sys.exit(app.exec() if QT_VERSION == 6 else app.exec_())
+
+if __name__ == "__main__":
+    main()

@@ -19,6 +19,8 @@ set -euo pipefail
 STATE_FILE="/run/op-power-mode"
 LAST_AC_FILE="/run/op-last-ac"
 LOCK_FILE="/run/op-power.lock"
+REFRESH_OVERRIDE_FILE="/run/op-refresh-override"
+WIFI_OVERRIDE_FILE="/run/op-wifi-override"
 
 # ANSI Color Codes
 BOLD='\033[1m'
@@ -307,6 +309,186 @@ restore_ultra_saving_overrides() {
     restore_cpu_freq_max
     set_bluetooth_power "unblock"
     set_kernel_ultra_saving 0
+}
+
+apply_display_refresh_rate() {
+    local target_hz="${1:-auto}"
+    
+    if [[ "$target_hz" == "60" || "$target_hz" == "40" ]]; then
+        echo "$target_hz" > "$REFRESH_OVERRIDE_FILE" 2>/dev/null || true
+    elif [[ "$target_hz" == "auto" ]]; then
+        echo "auto" > "$REFRESH_OVERRIDE_FILE" 2>/dev/null || true
+    fi
+
+    local override
+    override=$(cat "$REFRESH_OVERRIDE_FILE" 2>/dev/null || echo "auto")
+
+    local effective_hz="60"
+    if [[ "$override" == "60" || "$override" == "40" ]]; then
+        effective_hz="$override"
+    else
+        local ac_state cap
+        ac_state=$(get_power_source)
+        cap=$(get_battery_capacity)
+        # Dynamic Curve: On AC or Battery >80% use 60Hz; Battery <=80% use 40Hz
+        if [[ "$ac_state" == "1" || "$cap" -gt 80 ]]; then
+            effective_hz="60"
+        else
+            effective_hz="40"
+        fi
+    fi
+
+    if command -v kscreen-doctor >/dev/null 2>&1; then
+        if [[ "${EUID:-$(id -u)}" -eq 0 && -n "${SUDO_USER:-}" ]]; then
+            local u_uid
+            u_uid="$(id -u "$SUDO_USER" 2>/dev/null || echo 1000)"
+            sudo -u "$SUDO_USER" DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR="/run/user/${u_uid}" timeout 1s kscreen-doctor "output.eDP-1.mode.1920x1080@${effective_hz}" >/dev/null 2>&1 || true
+        else
+            timeout 1s kscreen-doctor "output.eDP-1.mode.1920x1080@${effective_hz}" >/dev/null 2>&1 || true
+        fi
+    fi
+    echo "$effective_hz" > "/run/op-refresh-rate" 2>/dev/null || true
+    echo -e "${GREEN}🖥️ Display Refresh Rate: ${effective_hz} Hz (Override: ${override})${NC}"
+}
+
+apply_wifi_powersave_override() {
+    local val="${1:-auto}" # auto, on, off
+    echo "$val" > "$WIFI_OVERRIDE_FILE" 2>/dev/null || true
+    
+    local effective="on"
+    if [[ "$val" == "on" || "$val" == "off" ]]; then
+        effective="$val"
+    else
+        local ac_state
+        ac_state=$(get_power_source)
+        [[ "$ac_state" == "1" ]] && effective="off" || effective="on"
+    fi
+
+    set_wifi_powersave "$effective"
+    echo -e "${GREEN}📶 Wi-Fi Power Save: ${effective} (Override: ${val})${NC}"
+}
+
+apply_wifi_radio() {
+    local mode="${1:-on}" # on or off
+    if command -v nmcli >/dev/null 2>&1; then
+        nmcli radio wifi "$mode" >/dev/null 2>&1 || true
+    elif command -v rfkill >/dev/null 2>&1; then
+        if [[ "$mode" == "off" ]]; then
+            rfkill block wlan 2>/dev/null || true
+        else
+            rfkill unblock wlan 2>/dev/null || true
+        fi
+    fi
+    echo -e "${GREEN}📶 Wi-Fi Radio: ${mode}${NC}"
+}
+
+apply_bluetooth_mode() {
+    local mode="${1:-toggle}" # on, off, toggle
+    if command -v rfkill >/dev/null 2>&1; then
+        if [[ "$mode" == "toggle" ]]; then
+            if rfkill list bluetooth | grep -q "Soft blocked: yes"; then
+                rfkill unblock bluetooth 2>/dev/null || true
+                echo -e "${GREEN}📶 Bluetooth Unblocked (Active)${NC}"
+            else
+                rfkill block bluetooth 2>/dev/null || true
+                echo -e "${YELLOW}📶 Bluetooth Blocked (Off)${NC}"
+            fi
+        elif [[ "$mode" == "off" ]]; then
+            rfkill block bluetooth 2>/dev/null || true
+            echo -e "${YELLOW}📶 Bluetooth Blocked (Off)${NC}"
+        else
+            rfkill unblock bluetooth 2>/dev/null || true
+            echo -e "${GREEN}📶 Bluetooth Unblocked (Active)${NC}"
+        fi
+    fi
+}
+
+handle_gpu_action() {
+    local action="${1:-status}"
+    shift || true
+
+    case "$action" in
+        list)
+            python3 -c '
+import subprocess, json
+
+def get_gpu_processes():
+    procs = []
+    try:
+        out = subprocess.check_output(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"], text=True)
+        for line in out.strip().split("\n"):
+            if not line: continue
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 3:
+                procs.append({"pid": int(parts[0]), "name": parts[1], "mem": parts[2], "type": "compute"})
+    except Exception:
+        pass
+    
+    try:
+        out = subprocess.check_output("fuser /dev/nvidia* 2>/dev/null", shell=True, text=True)
+        for pid_str in out.split():
+            try:
+                pid = int(pid_str)
+                if not any(p["pid"] == pid for p in procs):
+                    name = subprocess.check_output(f"ps -p {pid} -o comm= 2>/dev/null", shell=True, text=True).strip()
+                    procs.append({"pid": pid, "name": name, "mem": "N/A", "type": "device_handle"})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    
+    SYSTEM_NAMES = {"kwin_wayland", "kwin", "Xorg", "Xwayland", "sddm", "systemd"}
+    filtered = [p for p in procs if p["name"] not in SYSTEM_NAMES and not any(s in p["name"] for s in SYSTEM_NAMES)]
+    return filtered
+
+print(json.dumps(get_gpu_processes()))
+'
+            ;;
+        clean)
+            echo -e "${YELLOW}🧹 Scanning & Cleaning non-system GPU processes...${NC}"
+            for c in lfm3-openai-api spark-cuda-server ollama; do
+                if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${c}$"; then
+                    echo "  → Stopping Docker container ${c}..."
+                    docker stop "$c" >/dev/null 2>&1 || true
+                fi
+            done
+
+            local pids=("$@")
+            if [[ ${#pids[@]} -gt 0 ]]; then
+                for p in "${pids[@]}"; do
+                    if [[ "$p" =~ ^[0-9]+$ ]]; then
+                        echo "  → Terminating PID $p..."
+                        kill -9 "$p" 2>/dev/null || true
+                    fi
+                done
+            else
+                for dev in /dev/nvidia*; do
+                    for pid in $(fuser "$dev" 2>/dev/null || true); do
+                        local comm
+                        comm=$(ps -p "$pid" -o comm= 2>/dev/null || echo "")
+                        if [[ "$comm" != "kwin_wayland" && "$comm" != "Xorg" && "$comm" != "Xwayland" && "$comm" != "sddm" && -n "$comm" ]]; then
+                            echo "  → Killing GPU process ${comm} (PID: ${pid})..."
+                            kill -9 "$pid" 2>/dev/null || true
+                        fi
+                    done
+                done
+            fi
+
+            set_dgpu_power "auto" 0
+            sleep 0.5
+            local d3="unknown"
+            [[ -f /sys/bus/pci/devices/0000:01:00.0/power/runtime_status ]] && d3="$(cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status 2>/dev/null || echo "unknown")"
+            echo -e "${GREEN}✅ GPU Cleaned! Runtime Status: ${d3} (Target: suspended / D3cold 0.0W)${NC}"
+            ;;
+        allow|status)
+            local d3="unknown" pwr="N/A"
+            [[ -f /sys/bus/pci/devices/0000:01:00.0/power/runtime_status ]] && d3="$(cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_status 2>/dev/null || echo "unknown")"
+            if command -v nvidia-smi >/dev/null 2>&1; then
+                pwr="$(timeout 1.5s nvidia-smi --query-gpu=power.draw --format=csv,noheader 2>/dev/null || echo "N/A")"
+            fi
+            echo -e "${CYAN}🎮 NVIDIA RTX 2050: Runtime Status=${d3} | Power Draw=${pwr}${NC}"
+            ;;
+    esac
 }
 
 set_dgpu_power() {
@@ -684,6 +866,12 @@ show_status() {
     [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq ]] && max_freq="$(awk '{printf "%.1f GHz", $1/1000000}' /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null || echo "N/A")"
     echo -e "${BOLD}Radios & Freq Cap:${NC}  Wi-Fi PowerSave=${wifi_ps} | Bluetooth=${bt_st} | Max Freq Cap=${max_freq}"
 
+    # Display Refresh Rate Telemetry
+    local cur_hz="60" ref_over="auto"
+    ref_over=$(cat "$REFRESH_OVERRIDE_FILE" 2>/dev/null || echo "auto")
+    cur_hz=$(cat "/run/op-refresh-rate" 2>/dev/null || echo "60")
+    echo -e "${BOLD}Display Panel:${NC}      Refresh Rate=${cur_hz} Hz (Override=${ref_over})"
+
     # CPU Frequencies Sample
     echo -e "${BOLD}CPU Core Freqs:${NC}     $(grep "cpu MHz" /proc/cpuinfo 2>/dev/null | head -n 4 | awk '{printf "Core" NR-1 ": " $4 " MHz  "}') ..."
 
@@ -780,6 +968,27 @@ case "$MODE" in
         ;;
     ultra|ultra-save|ultra-saving|powersaver|extreme)
         apply_ultra_saving
+        ;;
+    refresh)
+        REFRESH_VAL="${2:-auto}"
+        apply_display_refresh_rate "$REFRESH_VAL"
+        ;;
+    wifi)
+        WIFI_VAL="${2:-auto}"
+        apply_wifi_powersave_override "$WIFI_VAL"
+        ;;
+    wifi-radio)
+        RADIO_VAL="${2:-on}"
+        apply_wifi_radio "$RADIO_VAL"
+        ;;
+    bt|bluetooth)
+        BT_VAL="${2:-toggle}"
+        apply_bluetooth_mode "$BT_VAL"
+        ;;
+    gpu)
+        GPU_ACTION="${2:-status}"
+        shift 2 || true
+        handle_gpu_action "$GPU_ACTION" "$@"
         ;;
     auto)
         apply_auto_profile

@@ -57,6 +57,17 @@ show_help() {
     echo -e "  ${GREEN}op power burst [sec]${NC}      Trigger temporary turbo boost (default: 5 seconds)"
     echo -e "  ${GREEN}op power status${NC}           Show live power dial, battery wattage, EPP & runtime status\n"
 
+    echo -e "${BOLD}Hardware Peripherals & GPU Gate:${NC}"
+    echo -e "  ${GREEN}op refresh [auto|60|40]${NC}   Manage display refresh rate (Auto: 40Hz <=80% Bat, or Force 60/40)"
+    echo -e "  ${GREEN}op wifi [auto|on|off]${NC}     Manage Wi-Fi 802.11 power saving mode"
+    echo -e "  ${GREEN}op wifi-radio [on|off]${NC}   Turn Wi-Fi hardware radio ON/OFF (Save ~1.0W when offline)"
+    echo -e "  ${GREEN}op bt [on|off|toggle]${NC}    Toggle Bluetooth hardware radio"
+    echo -e "  ${GREEN}op gpu [list|clean|status]${NC} Inspect & clean GPU apps to allow 0.0W D3cold sleep\n"
+
+    echo -e "${BOLD}Liquid-Glass GUI & Terminal TUI:${NC}"
+    echo -e "  ${GREEN}op widget${NC} | ${GREEN}op gui${NC}         Launch Liquid-Glass PyQt Control Center & System Tray"
+    echo -e "  ${GREEN}op tui${NC}                    Launch interactive terminal power dashboard\n"
+
     echo -e "${BOLD}Fast Power & Boot Modes:${NC}"
     echo -e "  ${GREEN}op sleep${NC} | ${GREEN}op suspend${NC}      Mac-style instant sleep (<0.5s wake via lid/key, ~0.1W)"
     echo -e "  ${GREEN}op hibernate${NC}              Windows-style 0W NVMe swap hibernation (~2.5s DMA resume)"
@@ -116,6 +127,34 @@ case "$COMMAND" in
         ;;
     temp|thermal|thermals)
         bash "${ORCH_DIR}/power_tune.sh" temp
+        ;;
+    refresh)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" refresh "$@"
+        ;;
+    wifi)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" wifi "$@"
+        ;;
+    wifi-radio)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" wifi-radio "$@"
+        ;;
+    bt|bluetooth)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" bt "$@"
+        ;;
+    gpu)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" gpu "$@"
+        ;;
+    tui)
+        python3 "${ORCH_DIR}/power_tui.py"
+        ;;
+    widget|gui)
+        shift || true
+        python3 "${ORCH_DIR}/power_widget.py" "$@" >/dev/null 2>&1 &
+        echo -e "${GREEN}👑 OP Power Widget started in system tray / floating glass mode.${NC}"
         ;;
     sleep|suspend)
         echo -e "${CYAN}🌙 Entering Mac-Style Fast Sleep (Suspend to RAM)...${NC}"
