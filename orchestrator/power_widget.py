@@ -100,15 +100,20 @@ class PowerControlWidget(QWidget):
             )
             self.setAttribute(Qt.WA_TranslucentBackground)
 
-        self.resize(460, 680)
+        self.resize(470, 830)
         self.center_on_screen()
 
-        # Dragging mechanics
+        # Dragging & Docking mechanics
         self.old_pos = None
+        self.is_side_docked = True
 
     def mousePressEvent(self, event):
         if event.button() == (Qt.MouseButton.LeftButton if QT_VERSION == 6 else Qt.LeftButton):
-            self.old_pos = event.globalPosition().toPoint() if QT_VERSION == 6 else event.globalPos()
+            wh = self.windowHandle()
+            if wh and hasattr(wh, "startSystemMove"):
+                wh.startSystemMove()
+            else:
+                self.old_pos = event.globalPosition().toPoint() if QT_VERSION == 6 else event.globalPos()
 
     def mouseMoveEvent(self, event):
         if self.old_pos:
@@ -124,10 +129,27 @@ class PowerControlWidget(QWidget):
         screen = QApplication.primaryScreen()
         if screen:
             geo = screen.availableGeometry()
-            # Position at top right directly underneath the KDE top panel
-            x = geo.right() - self.width() - 20
+            # Position docked flush at top-right side under KDE top panel
+            x = geo.right() - self.width() - 14
             y = geo.top() + 42
             self.move(x, y)
+
+    def toggle_dock_position(self):
+        screen = QApplication.primaryScreen()
+        if not screen: return
+        geo = screen.availableGeometry()
+        if not self.is_side_docked:
+            # Snap flush to the right edge
+            self.move(geo.right() - self.width() - 14, geo.top() + 42)
+            self.dock_btn.setText("🎯 Center")
+            self.is_side_docked = True
+        else:
+            # Center on screen
+            cx = geo.left() + (geo.width() - self.width()) // 2
+            cy = geo.top() + (geo.height() - self.height()) // 2
+            self.move(cx, cy)
+            self.dock_btn.setText("📌 Side")
+            self.is_side_docked = False
 
     def init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -153,7 +175,7 @@ class PowerControlWidget(QWidget):
 
         container_layout = QVBoxLayout(self.container)
         container_layout.setContentsMargins(16, 16, 16, 16)
-        container_layout.setSpacing(12)
+        container_layout.setSpacing(10)
 
         # 1. Header Bar
         header = QHBoxLayout()
@@ -170,6 +192,25 @@ class PowerControlWidget(QWidget):
             font-size: 11px;
             font-weight: bold;
         """)
+
+        self.dock_btn = QPushButton("🎯 Center", self)
+        self.dock_btn.setFixedHeight(24)
+        self.dock_btn.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(255, 255, 255, 0.08);
+                color: #00e5ff;
+                border-radius: 12px;
+                border: 1px solid rgba(0, 229, 255, 0.25);
+                font-size: 10px;
+                font-weight: bold;
+                padding: 0 8px;
+            }
+            QPushButton:hover {
+                background-color: rgba(0, 229, 255, 0.2);
+                color: #ffffff;
+            }
+        """)
+        self.dock_btn.clicked.connect(self.toggle_dock_position)
 
         close_btn = QPushButton("✕", self)
         close_btn.setFixedSize(24, 24)
@@ -191,6 +232,7 @@ class PowerControlWidget(QWidget):
         header.addWidget(title_label)
         header.addStretch()
         header.addWidget(self.power_src_badge)
+        header.addWidget(self.dock_btn)
         header.addWidget(close_btn)
         container_layout.addLayout(header)
 
@@ -329,7 +371,71 @@ class PowerControlWidget(QWidget):
         disp_layout.addLayout(disp_btns)
         container_layout.addWidget(display_card)
 
-        # 5. Networking & Radio Controller (Wi-Fi & Bluetooth)
+        # 5. Screen Brightness Controller
+        bright_card = LiquidGlassCard(self)
+        bright_layout = QVBoxLayout(bright_card)
+        bright_layout.setContentsMargins(12, 10, 12, 10)
+        bright_layout.setSpacing(6)
+
+        bright_header = QHBoxLayout()
+        bright_title = QLabel("☀️ SCREEN BRIGHTNESS", self)
+        bright_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.bright_level_label = QLabel("100% (~3.8W)", self)
+        self.bright_level_label.setStyleSheet("color: #ffd600; font-size: 11px; font-weight: bold;")
+        bright_header.addWidget(bright_title)
+        bright_header.addStretch()
+        bright_header.addWidget(self.bright_level_label)
+        bright_layout.addLayout(bright_header)
+
+        # Brightness Slider
+        if QT_VERSION == 6:
+            self.bright_slider = QSlider(Qt.Orientation.Horizontal, self)
+        else:
+            self.bright_slider = QSlider(Qt.Horizontal, self)
+        self.bright_slider.setRange(5, 100)
+        self.bright_slider.setValue(100)
+        self.bright_slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(255, 255, 255, 0.12);
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff9100, stop:1 #ffd600);
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #ffffff;
+                border: 2px solid #ffd600;
+                width: 16px;
+                margin-top: -5px;
+                margin-bottom: -5px;
+                border-radius: 8px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: #ffd600;
+                border: 2px solid #ffffff;
+            }
+        """)
+        self.bright_slider.valueChanged.connect(self.on_brightness_change)
+        bright_layout.addWidget(self.bright_slider)
+
+        # Brightness Quick Presets
+        bright_presets = QHBoxLayout()
+        bright_presets.setSpacing(6)
+        btn_b25 = self.create_pill_btn("🌙 25% (Eco)", "#00e676", lambda: self.set_brightness(25))
+        btn_b50 = self.create_pill_btn("🌤️ 50% (Normal)", "#00e5ff", lambda: self.set_brightness(50))
+        btn_b75 = self.create_pill_btn("☀️ 75% (Bright)", "#ff9100", lambda: self.set_brightness(75))
+        btn_b100 = self.create_pill_btn("⚡ 100% (Max)", "#ffd600", lambda: self.set_brightness(100))
+        bright_presets.addWidget(btn_b25)
+        bright_presets.addWidget(btn_b50)
+        bright_presets.addWidget(btn_b75)
+        bright_presets.addWidget(btn_b100)
+        bright_layout.addLayout(bright_presets)
+
+        container_layout.addWidget(bright_card)
+
+        # 6. Networking & Radio Controller (Wi-Fi & Bluetooth)
         radio_card = LiquidGlassCard(self)
         radio_layout = QVBoxLayout(radio_card)
         radio_layout.setContentsMargins(12, 10, 12, 10)
@@ -608,6 +714,18 @@ class PowerControlWidget(QWidget):
         cur_hz = ref_rate.read_text().strip() if ref_rate.exists() else "60"
         self.disp_status_label.setText(f"{cur_hz} Hz ({ref_over_val})")
 
+        # 4b. Brightness Telemetry Sync
+        cur_b_out = run_cmd(["qdbus6", "org.kde.Solid.PowerManagement", "/org/kde/Solid/PowerManagement/Actions/BrightnessControl",
+                             "org.kde.Solid.PowerManagement.Actions.BrightnessControl.brightness"])
+        if cur_b_out.isdigit():
+            b_pct = max(5, min(100, int(cur_b_out) // 100))
+            if hasattr(self, 'bright_slider') and not self.bright_slider.isSliderDown():
+                self.bright_slider.blockSignals(True)
+                self.bright_slider.setValue(b_pct)
+                self.bright_slider.blockSignals(False)
+                w_est = 0.5 + (b_pct / 100.0) * 3.3
+                self.bright_level_label.setText(f"{b_pct}% (~{w_est:.1f}W)")
+
         # 5. Radio Telemetry (Wi-Fi PS, Wi-Fi Radio, BT)
         wf_ps = "auto"
         wf_ps_f = Path("/run/op-wifi-override")
@@ -669,6 +787,20 @@ class PowerControlWidget(QWidget):
         elif mode == "auto":
             self.dial_level_label.setText("🔄 Dynamic Auto")
         self.update_telemetry()
+
+    def on_brightness_change(self, val):
+        w_est = 0.5 + (val / 100.0) * 3.3
+        self.bright_level_label.setText(f"{val}% (~{w_est:.1f}W)")
+        raw_val = int(val * 100)
+        run_cmd(["qdbus6", "org.kde.Solid.PowerManagement", "/org/kde/Solid/PowerManagement/Actions/BrightnessControl",
+                 "org.kde.Solid.PowerManagement.Actions.BrightnessControl.setBrightnessSilent", str(raw_val)])
+
+    def set_brightness(self, pct):
+        if hasattr(self, 'bright_slider'):
+            self.bright_slider.blockSignals(True)
+            self.bright_slider.setValue(pct)
+            self.bright_slider.blockSignals(False)
+        self.on_brightness_change(pct)
 
     def set_refresh(self, hz):
         run_sudo_tune("refresh", hz)
