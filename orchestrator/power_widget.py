@@ -61,10 +61,26 @@ def run_cmd(cmd_list):
     except Exception:
         return ""
 
+OP_BIN = "/usr/local/bin/op"
+
 def run_sudo_tune(*args):
-    """Execute power_tune.sh via sudo without password."""
-    cmd = ["sudo", "-n", str(POWER_TUNE)] + list(args)
-    return run_cmd(cmd)
+    """Execute native Rust op backend directly without sudo, falling back to legacy power_tune."""
+    if not args:
+        return ""
+    subcmd = str(args[0])
+    if subcmd in ["fan", "power", "display", "gpu", "status", "temp"]:
+        cmd = [OP_BIN] + [str(a) for a in args]
+        return run_cmd(cmd)
+    elif subcmd.isdigit():
+        return run_cmd([OP_BIN, "power", subcmd])
+    elif subcmd in ["ac", "bat", "auto", "ultra"]:
+        return run_cmd([OP_BIN, "power", subcmd])
+    elif subcmd == "refresh":
+        val = str(args[1]) if len(args) > 1 else "status"
+        return run_cmd([OP_BIN, "display", val])
+    else:
+        cmd = ["sudo", "-n", str(POWER_TUNE)] + list(args)
+        return run_cmd(cmd)
 
 class LiquidGlassCard(QFrame):
     def __init__(self, parent=None):
@@ -1357,7 +1373,7 @@ class PowerControlWidget(QWidget):
         self.apply_fan_slider_value()
 
     def execute_fan_async(self, *args):
-        cmd = ["sudo", "-n", str(POWER_TUNE), "fan"] + list(args)
+        cmd = [OP_BIN, "fan"] + list(args)
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:

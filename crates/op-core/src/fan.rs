@@ -1,0 +1,155 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FanStatus {
+    pub cpu_rpm: u32,
+    pub gpu_rpm: u32,
+    pub pwm1: u8,
+    pub pwm2: u8,
+    pub pwm1_enable: u8,
+    pub mode: String,
+    pub platform_profile: String,
+    pub hwmon_path: String,
+}
+
+pub struct FanController;
+
+impl FanController {
+    /// Discovers the HP WMI hwmon directory path
+    pub fn find_hwmon() -> Result<PathBuf, String> {
+        // 1. Direct platform device path
+        if let Ok(entries) = fs::read_dir("/sys/devices/platform/hp-wmi/hwmon") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.join("fan1_input").exists() {
+                    return Ok(p);
+                }
+            }
+        }
+
+        // 2. Fallback: scan all hwmon class devices where name is "hp"
+        if let Ok(entries) = fs::read_dir("/sys/class/hwmon") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(name) = fs::read_to_string(p.join("name")) {
+                    if name.trim() == "hp" && p.join("fan1_input").exists() {
+                        return Ok(p);
+                    }
+                }
+            }
+        }
+
+        Err("HP WMI hwmon sysfs nodes not found. Is patched hp-wmi module loaded?".to_string())
+    }
+
+    /// Read raw integer from sysfs file
+    fn read_u32(path: &Path) -> u32 {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Read raw u8 from sysfs file
+    fn read_u8(path: &Path) -> u8 {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Read live fan telemetry & status
+    pub fn get_status() -> Result<FanStatus, String> {
+        let hwmon = Self::find_hwmon()?;
+        let cpu_rpm = Self::read_u32(&hwmon.join("fan1_input"));
+        let gpu_rpm = Self::read_u32(&hwmon.join("fan2_input"));
+        let pwm1 = Self::read_u8(&hwmon.join("pwm1"));
+        let pwm2 = Self::read_u8(&hwmon.join("pwm2"));
+        let pwm1_enable = Self::read_u8(&hwmon.join("pwm1_enable"));
+
+        let platform_profile = fs::read_to_string("/sys/firmware/acpi/platform_profile")
+            .unwrap_or_else(|_| "unknown".to_string())
+            .trim()
+            .to_string();
+
+        let mode = match pwm1_enable {
+            0 => "Max Turbo (100%)".to_string(),
+            1 => {
+                let pct = (pwm1 as f32 / 255.0 * 100.0).round() as u32;
+                if pwm1 == 0 {
+                    "Silent (0 RPM)".to_string()
+                } else {
+                    format!("Manual ({}%)", pct)
+                }
+            }
+            2 => "Auto (BIOS Curve)".to_string(),
+            _ => format!("Mode {}", pwm1_enable),
+        };
+
+        Ok(FanStatus {
+            cpu_rpm,
+            gpu_rpm,
+            pwm1,
+            pwm2,
+            pwm1_enable,
+            mode,
+            platform_profile,
+            hwmon_path: hwmon.to_string_lossy().to_string(),
+        })
+    }
+
+    /// Restore dynamic auto curve managed by EC BIOS
+    pub fn set_auto() -> Result<(), String> {
+        let hwmon = Self::find_hwmon()?;
+        fs::write(hwmon.join("pwm1_enable"), "2")
+            .map_err(|e| format!("Failed to set pwm1_enable to 2 (auto): {}", e))?;
+        let _ = fs::write("/sys/firmware/acpi/platform_profile", "balanced");
+        Ok(())
+    }
+
+    /// Force fans to 100% max turbo boost
+    pub fn set_max() -> Result<(), String> {
+        let hwmon = Self::find_hwmon()?;
+        fs::write(hwmon.join("pwm1_enable"), "0")
+            .map_err(|e| format!("Failed to set pwm1_enable to 0 (max): {}", e))?;
+        let _ = fs::write("/sys/firmware/acpi/platform_profile", "performance");
+        Ok(())
+    }
+
+    /// Force fans to silent (0 RPM manual PWM, low-power profile)
+    pub fn set_silent() -> Result<(), String> {
+        let hwmon = Self::find_hwmon()?;
+        fs::write(hwmon.join("pwm1_enable"), "1")
+            .map_err(|e| format!("Failed to enable manual PWM: {}", e))?;
+        fs::write(hwmon.join("pwm1"), "0")
+            .map_err(|e| format!("Failed to write pwm1: {}", e))?;
+        fs::write(hwmon.join("pwm2"), "0")
+            .map_err(|e| format!("Failed to write pwm2: {}", e))?;
+        let _ = fs::write("/sys/firmware/acpi/platform_profile", "low-power");
+        Ok(())
+    }
+
+    /// Set manual percentage (0–100%)
+    pub fn set_percent(pct: u8) -> Result<(), String> {
+        if pct == 0 {
+            return Self::set_silent();
+        }
+        if pct >= 100 {
+            return Self::set_max();
+        }
+
+        let hwmon = Self::find_hwmon()?;
+        let pwm_val = ((pct as u32 * 255) / 100) as u8;
+
+        fs::write(hwmon.join("pwm1_enable"), "1")
+            .map_err(|e| format!("Failed to enable manual PWM mode: {}", e))?;
+        fs::write(hwmon.join("pwm1"), pwm_val.to_string())
+            .map_err(|e| format!("Failed to set pwm1: {}", e))?;
+        fs::write(hwmon.join("pwm2"), pwm_val.to_string())
+            .map_err(|e| format!("Failed to set pwm2: {}", e))?;
+
+        Ok(())
+    }
+}

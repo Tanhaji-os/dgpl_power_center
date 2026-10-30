@@ -9,3 +9,8 @@ __pycache__/
 node_modules/
 .hermes/
 .hermes_workspace/
+
+# Rust build artifacts
+target/
+crates/target/
+**/target/

@@ -1,0 +1,16 @@
+[package]
+name = "op-cli"
+version = "0.1.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+description = "Unified CLI & backend engine for OP Workstation Power, Fan, and Thermal Orchestration"
+
+[[bin]]
+name = "op"
+path = "src/main.rs"
+
+[dependencies]
+op-core = { path = "../op-core" }
+clap = { version = "4.4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

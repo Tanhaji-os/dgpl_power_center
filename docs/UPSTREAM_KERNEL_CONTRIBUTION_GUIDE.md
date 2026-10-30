@@ -145,3 +145,4 @@ git send-email \
 ## 6. Upstream Lore & Reference Links
 - Kernel Mailing List Archive: `https://lore.kernel.org/platform-driver-x86/`
 - HP WMI Driver Source: `https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/platform/x86/hp/hp-wmi.c`
+

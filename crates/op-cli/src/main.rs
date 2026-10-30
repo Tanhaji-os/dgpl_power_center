@@ -1,0 +1,384 @@
+use clap::{Parser, Subcommand};
+use op_core::{
+    FanController, PowerController, DisplayController, GpuController, TelemetryCollector,
+};
+use std::process::Command;
+
+const PROJECT_DIR: &str = "/save_data/projects/op_llm_run";
+
+#[derive(Parser)]
+#[command(name = "op")]
+#[command(about = "Unified Workstation Power, Fan, and Hardware Orchestrator", long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+
+    /// Output in structured JSON format
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Fan speed & thermal curve management (HP Victus Dual Fans)
+    Fan {
+        /// Mode or percentage: 'status', 'auto', 'silent', 'max', or '0..100'
+        action: Option<String>,
+        /// Optional target percentage when using 'set'
+        value: Option<u8>,
+    },
+
+    /// 1–10 Precision Power Scaling Dial & Battery Management
+    Power {
+        /// Level or named profile: 'status', '1..10', 'ac', 'bat', 'auto', 'ultra'
+        action: Option<String>,
+        /// Optional target level when using 'set'
+        level: Option<u8>,
+    },
+
+    /// Display refresh rate management (40 Hz / 60 Hz eDP)
+    Display {
+        /// Mode: 'status', '40', '60', or 'auto'
+        action: Option<String>,
+    },
+
+    /// Discrete GPU power gating & D3cold sleep enforcer
+    Gpu {
+        /// Action: 'status', 'sleep', or 'allow'
+        action: Option<String>,
+    },
+
+    /// Show CPU temperature and thermal health
+    Temp,
+
+    /// Show comprehensive real-time telemetry
+    Telemetry,
+
+    /// Show system power & hardware status summary
+    Status,
+
+    /// Apply Mac-smooth 60 FPS desktop tuning & zero-thrash ZRAM
+    Tune,
+
+    /// Launch interactive terminal dashboard (TUI)
+    Tui,
+
+    /// Launch Liquid-Glass Control Center GUI widget
+    Widget,
+
+    /// Start local LLM engine ('spark' or 'ollama')
+    Start {
+        engine: Option<String>,
+    },
+
+    /// Stop all LLM engines and reclaim GPU VRAM + host RAM
+    Stop,
+
+    /// Interactive GPU VRAM engine switcher
+    Switch,
+
+    /// Open Hermes Web Dashboard in browser
+    Web,
+
+    /// Launch interactive Hermes terminal agent
+    Cli,
+
+    /// Run automated inference benchmark suite
+    Benchmark,
+}
+
+fn main() {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Some(Commands::Fan { action, value }) => handle_fan(action, value, cli.json),
+        Some(Commands::Power { action, level }) => handle_power(action, level, cli.json),
+        Some(Commands::Display { action }) => handle_display(action, cli.json),
+        Some(Commands::Gpu { action }) => handle_gpu(action, cli.json),
+        Some(Commands::Temp) => handle_temp(cli.json),
+        Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
+        Some(Commands::Tune) => {
+            let _ = Command::new("bash")
+                .arg(format!("{}/orchestrator/system_tune.sh", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Tui) => {
+            let _ = Command::new("python3")
+                .arg(format!("{}/orchestrator/power_tui.py", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Widget) => {
+            let _ = Command::new("python3")
+                .arg(format!("{}/orchestrator/power_widget.py", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Start { engine }) => {
+            let eng = engine.unwrap_or_else(|| "spark".to_string()).to_lowercase();
+            if eng == "ollama" {
+                let _ = Command::new("bash")
+                    .arg(format!("{}/engines/ollama/run_ollama_gpu.sh", PROJECT_DIR))
+                    .status();
+            } else {
+                let _ = Command::new("bash")
+                    .arg(format!("{}/engines/llama-cpp/run_spark_gpu.sh", PROJECT_DIR))
+                    .status();
+            }
+        }
+        Some(Commands::Stop) => {
+            let _ = Command::new("bash")
+                .arg(format!("{}/orchestrator/stop_all.sh", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Switch) => {
+            let _ = Command::new("bash")
+                .arg(format!("{}/orchestrator/switch_gpu_mode.sh", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Web) => {
+            let _ = Command::new("xdg-open")
+                .arg("http://localhost:9119")
+                .status();
+        }
+        Some(Commands::Cli) => {
+            let _ = Command::new("bash")
+                .arg(format!("{}/agents/hermes-agent/run_hermes.sh", PROJECT_DIR))
+                .status();
+        }
+        Some(Commands::Benchmark) => {
+            let _ = Command::new("python3")
+                .arg(format!("{}/benchmarks/benchmark_spark.py", PROJECT_DIR))
+                .status();
+        }
+        None => handle_telemetry(cli.json),
+    }
+}
+
+fn handle_fan(action: Option<String>, value: Option<u8>, json: bool) {
+    let act = action.unwrap_or_else(|| "status".to_string()).to_lowercase();
+
+    match act.as_str() {
+        "status" => {
+            match FanController::get_status() {
+                Ok(st) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&st).unwrap());
+                    } else {
+                        println!("🌪️  HP Victus 15 Dual Active Fans");
+                        println!("├── CPU Fan Speed : {} RPM", st.cpu_rpm);
+                        println!("├── GPU Fan Speed : {} RPM", st.gpu_rpm);
+                        println!("├── PWM Registers : pwm1={} (CPU), pwm2={} (GPU)", st.pwm1, st.pwm2);
+                        println!("├── Control Mode  : {}", st.mode);
+                        println!("└── ACPI Profile  : {}", st.platform_profile);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Error reading fan status: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "auto" => {
+            if let Err(e) = FanController::set_auto() {
+                eprintln!("Error setting fan auto: {}", e);
+                std::process::exit(1);
+            }
+            println!("✅ Fan control restored to dynamic EC BIOS curve (pwm1_enable=2)");
+        }
+        "silent" => {
+            if let Err(e) = FanController::set_silent() {
+                eprintln!("Error setting fan silent: {}", e);
+                std::process::exit(1);
+            }
+            println!("🤫 Fan mode set to Silent 0 RPM (low-power profile)");
+        }
+        "max" | "turbo" => {
+            if let Err(e) = FanController::set_max() {
+                eprintln!("Error setting fan max: {}", e);
+                std::process::exit(1);
+            }
+            println!("🌪️ Fan mode set to Max Turbo 100% (pwm1_enable=0, performance profile)");
+        }
+        "set" => {
+            let target_pct = value.unwrap_or(50);
+            if let Err(e) = FanController::set_percent(target_pct) {
+                eprintln!("Error setting fan speed: {}", e);
+                std::process::exit(1);
+            }
+            println!("✅ Fan speed set to manual {}%", target_pct);
+        }
+        other => {
+            if let Ok(pct) = other.parse::<u8>() {
+                if let Err(e) = FanController::set_percent(pct) {
+                    eprintln!("Error setting fan speed: {}", e);
+                    std::process::exit(1);
+                }
+                println!("✅ Fan speed set to manual {}%", pct);
+            } else {
+                eprintln!("Unknown fan action '{}'. Valid: status, auto, silent, max, 0..100", other);
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
+    let act = action.unwrap_or_else(|| "status".to_string()).to_lowercase();
+
+    match act.as_str() {
+        "status" => {
+            match PowerController::get_status() {
+                Ok(st) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&st).unwrap());
+                    } else {
+                        println!("⚡ Power & Battery Status");
+                        println!("├── Power Dial Level : {} ({})", st.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()), st.level_name);
+                        println!("├── Power Source     : {}", if st.ac_online { "AC Adapter (Plugged In)" } else { "Battery" });
+                        println!("├── Battery Capacity : {}% ({})", st.battery_percent, st.battery_status);
+                        println!("├── Discharge Rate   : {:.2} W", st.discharge_watts);
+                        if st.discharge_watts > 0.5 {
+                            println!("├── Est. Battery Life: {:.1} Hours remaining", st.est_runtime_hours);
+                        }
+                        println!("├── CPU Governor EPP : {}", st.current_epp);
+                        println!("└── CPU Frequency    : Cur {} MHz / Max Cap {} MHz", st.current_freq_mhz, st.scaling_max_freq_mhz);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Error reading power status: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "ac" => {
+            let _ = PowerController::set_dial(10);
+            println!("⚡ Engaged Level 10 (AC Max Unleashed - 4.55 GHz, Performance)");
+        }
+        "bat" => {
+            let _ = PowerController::set_dial(6);
+            println!("⚡ Engaged Level 6 (Performance Light - 3.3 GHz, Balanced)");
+        }
+        "auto" => {
+            let lvl = if PowerController::is_ac_online() { 10 } else { 5 };
+            let _ = PowerController::set_dial(lvl);
+            println!("⚡ Auto-configured to Level {} based on power source", lvl);
+        }
+        "ultra" => {
+            let _ = PowerController::set_dial(1);
+            println!("⚡ Engaged Level 1 (Ultra-Eco - 1.5 GHz, <3.0W target)");
+        }
+        "set" => {
+            let lvl = level.unwrap_or(5);
+            if let Err(e) = PowerController::set_dial(lvl) {
+                eprintln!("Error setting dial: {}", e);
+                std::process::exit(1);
+            }
+            println!("⚡ Power Scaling Dial set to Level {}", lvl);
+        }
+        other => {
+            if let Ok(lvl) = other.parse::<u8>() {
+                if let Err(e) = PowerController::set_dial(lvl) {
+                    eprintln!("Error setting dial: {}", e);
+                    std::process::exit(1);
+                }
+                println!("⚡ Power Scaling Dial set to Level {}", lvl);
+            } else {
+                eprintln!("Unknown power action '{}'. Valid: status, 1..10, ac, bat, auto, ultra", other);
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+fn handle_display(action: Option<String>, json: bool) {
+    let act = action.unwrap_or_else(|| "status".to_string()).to_lowercase();
+
+    match act.as_str() {
+        "status" => {
+            let hz = DisplayController::get_refresh_rate();
+            if json {
+                println!(r#"{{"refresh_rate_hz": "{}"}}"#, hz);
+            } else {
+                println!("🖥️  Embedded Display Panel (eDP-1): {} Hz", hz);
+            }
+        }
+        "40" | "60" | "auto" => {
+            if let Err(e) = DisplayController::set_refresh_rate(&act) {
+                eprintln!("Error setting display refresh rate: {}", e);
+                std::process::exit(1);
+            }
+            println!("🖥️ Display refresh rate set to {} Hz", act);
+        }
+        other => {
+            eprintln!("Unknown display action '{}'. Valid: status, 40, 60, auto", other);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn handle_gpu(action: Option<String>, json: bool) {
+    let act = action.unwrap_or_else(|| "status".to_string()).to_lowercase();
+
+    match act.as_str() {
+        "status" => {
+            let st = GpuController::get_status();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&st).unwrap());
+            } else {
+                println!("🎮 Discrete NVIDIA RTX 2050 Mobile");
+                println!("├── Runtime Status  : {}", st.runtime_status);
+                println!("├── PCIe Power State: {}", if st.is_d3cold { "D3cold (0.0W - Power Rail Cut)" } else { "D0 (Active / Idle Draw ~5W)" });
+                if !st.active_processes.is_empty() {
+                    println!("└── Active Processes holding GPU:");
+                    for proc in &st.active_processes {
+                        println!("    • {}", proc);
+                    }
+                } else {
+                    println!("└── Active Processes: None");
+                }
+            }
+        }
+        "sleep" | "clean" => {
+            if let Err(e) = GpuController::clean_sleep() {
+                eprintln!("Error putting GPU to sleep: {}", e);
+                std::process::exit(1);
+            }
+            println!("🎮 Cleaned GPU processes; verifying sleep state...");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let st = GpuController::get_status();
+            println!("   Current state: {} (D3cold: {})", st.runtime_status, st.is_d3cold);
+        }
+        other => {
+            eprintln!("Unknown gpu action '{}'. Valid: status, sleep", other);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn handle_temp(json: bool) {
+    let cpu_temp = TelemetryCollector::get_cpu_temp();
+    if json {
+        println!(r#"{{"cpu_temp_c": {:.1}}}"#, cpu_temp);
+    } else {
+        println!("🌡️  CPU Temperature (k10temp Tctl): {:.1} °C", cpu_temp);
+    }
+}
+
+fn handle_telemetry(json: bool) {
+    let telem = TelemetryCollector::collect();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&telem).unwrap());
+    } else {
+        println!("📊 OP WORKSTATION LIVE TELEMETRY");
+        println!("══════════════════════════════════════════");
+        println!("🌡️  CPU Temperature : {:.1} °C", telem.cpu_temp_c);
+        println!("🖥️  Display Refresh : {} Hz", telem.display_hz);
+        println!("⚡ Power Source    : {}", if telem.power.ac_online { "AC Plugged In" } else { "Battery" });
+        println!("🔋 Battery Level   : {}% ({:.2} W discharge)", telem.power.battery_percent, telem.power.discharge_watts);
+        println!("🎛️  Power Dial      : Level {} ({})", telem.power.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()), telem.power.level_name);
+        println!("🎮 NVIDIA GPU      : {} (D3cold 0.0W: {})", telem.gpu.runtime_status, telem.gpu.is_d3cold);
+        if let Some(f) = telem.fan {
+            println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({})", f.cpu_rpm, f.gpu_rpm, f.mode);
+        }
+        println!("══════════════════════════════════════════");
+    }
+}

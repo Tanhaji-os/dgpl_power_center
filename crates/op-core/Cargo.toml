@@ -1,0 +1,10 @@
+[package]
+name = "op-core"
+version = "0.1.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+description = "High-performance Linux Hardware Abstraction Layer for CPU, GPU, Display, Fans and Power Management"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

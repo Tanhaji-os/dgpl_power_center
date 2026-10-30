@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "op-core",
+    "op-cli",
+]
+resolver = "2"
