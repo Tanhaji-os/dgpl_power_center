@@ -153,8 +153,16 @@ case "$COMMAND" in
         ;;
     widget|gui)
         shift || true
-        python3 "${ORCH_DIR}/power_widget.py" "$@" >/dev/null 2>&1 &
-        echo -e "${GREEN}👑 OP Power Widget started in system tray / floating glass mode.${NC}"
+        if ! systemctl --user is-active --quiet op-power-widget.service; then
+            systemctl --user start op-power-widget.service
+            sleep 0.8
+        fi
+        ITEM=$(busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null | grep -o ':[0-9.]\+/StatusNotifierItem' | head -n 1 || true)
+        if [ -n "$ITEM" ]; then
+            SVC=$(echo "$ITEM" | cut -d/ -f1)
+            qdbus6 "$SVC" /StatusNotifierItem org.kde.StatusNotifierItem.Activate 0 0 >/dev/null 2>&1 || true
+        fi
+        echo -e "${GREEN}👑 OP Power Control Center toggled.${NC}"
         ;;
     sleep|suspend)
         echo -e "${CYAN}🌙 Entering Mac-Style Fast Sleep (Suspend to RAM)...${NC}"
