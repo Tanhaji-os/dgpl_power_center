@@ -169,6 +169,14 @@ case "$COMMAND" in
         fi
         echo -e "${GREEN}👑 OP Power Control Center toggled.${NC}"
         ;;
+    install-bin)
+        cp -f "${SCRIPT_DIR}/crates/target/release/op" /usr/local/bin/op-rust
+        chmod 0755 /usr/local/bin/op-rust
+        chmod 0666 /run/op-refresh* 2>/dev/null || true
+        touch /run/op-refresh-override /run/op-refresh-rate 2>/dev/null || true
+        chmod 0666 /run/op-refresh* 2>/dev/null || true
+        echo "Installed native Rust binary to /usr/local/bin/op-rust"
+        ;;
     sleep|suspend)
         echo -e "${CYAN}🌙 Entering Mac-Style Fast Sleep (Suspend to RAM)...${NC}"
         echo -e "${YELLOW}⚡ Instant wake (<0.5s) on lid open or key press.${NC}"

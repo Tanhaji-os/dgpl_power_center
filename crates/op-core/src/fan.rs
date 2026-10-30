@@ -153,3 +153,4 @@ impl FanController {
         Ok(())
     }
 }
+
