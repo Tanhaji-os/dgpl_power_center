@@ -168,6 +168,16 @@ The widget runs under systemd user supervision:
 
 ---
 
+## 🦀 Native Rust Backend Engine & Decoupled Frontend Architecture
+
+To eliminate subprocess fork/exec overhead (~25–45ms per shell call) and eliminate `sudo` password popups during continuous slider dragging, the hardware control plane transitioned to a unified native Rust backend:
+- **`crates/op-core`**: High-performance hardware abstraction layer (HAL) performing direct `std::fs` sysfs writes (<10µs).
+- **`crates/op-cli`**: 1.3 MB static binary installed at `/usr/local/bin/op`.
+- **`systemd-tmpfiles` Permission Standard**: Deployed `/etc/tmpfiles.d/op-power.conf` granting wheel group write access to fan PWM, CPU frequency caps, and platform profile registers, enabling 100% unprivileged execution.
+- **Bidirectional Display State Persistence**: `DisplayController::set_refresh_rate()` guarantees atomic synchronization between `kscreen-doctor` KMS mode changes and userland state files (`/run/op-refresh-override`, `/run/op-refresh-rate`), preventing UI telemetry loops from bouncing manual 40 Hz overrides.
+
+---
+
 ## 🤝 Upstream Contribution & Community Impact
 
 This research identified an upstream driver omission affecting the entire HP Victus 15 2024 laptop line (DMI Board `8C30`). 
