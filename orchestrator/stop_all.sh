@@ -29,6 +29,12 @@ if docker ps -a --format '{{.Names}}' | grep -q "^ollama$"; then
   docker stop ollama 2>/dev/null || true
 fi
 
+# Stop LFM3 CUDA container to release all GPU VRAM
+if docker ps -a --format '{{.Names}}' | grep -q "^lfm3-openai-api$"; then
+  echo "  → Stopping lfm3-openai-api..."
+  docker stop lfm3-openai-api 2>/dev/null || true
+fi
+
 echo -e "${GREEN}✓ All services stopped successfully.${NC}"
 echo ""
 echo -e "${CYAN}=== Final GPU Memory State ===${NC}"

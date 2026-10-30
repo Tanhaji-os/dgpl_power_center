@@ -52,6 +52,7 @@ show_help() {
     echo -e "  ${GREEN}op power bat${NC}              Level 6: Battery balanced profile (>80% Race-to-Sleep)"
     echo -e "  ${GREEN}op power super${NC}            Level 5: Super Power Saving profile (30-80% / 5s burst)"
     echo -e "  ${GREEN}op power super+${NC}           Level 3: Super+ Ultra Eco profile (<30% / <3.5W)"
+    echo -e "  ${GREEN}op power ultra${NC}            Ultra Saving profile (<2.5W | 1.8GHz Cap, Wi-Fi PS, BT Off, 40Hz, dGPU 0W)"
     echo -e "  ${GREEN}op power auto${NC} | ${GREEN}reset${NC}       Auto-tune by battery level (resets to auto on reboot)"
     echo -e "  ${GREEN}op power burst [sec]${NC}      Trigger temporary turbo boost (default: 5 seconds)"
     echo -e "  ${GREEN}op power status${NC}           Show live power dial, battery wattage, EPP & runtime status\n"

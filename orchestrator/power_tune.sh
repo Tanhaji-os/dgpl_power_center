@@ -250,6 +250,63 @@ set_wifi_powersave() {
 set_audio_powersave() {
     local val="$1"
     [[ -f /sys/module/snd_hda_intel/parameters/power_save ]] && echo "$val" > /sys/module/snd_hda_intel/parameters/power_save 2>/dev/null || true
+    [[ -f /sys/module/snd_hda_intel/parameters/power_save_controller ]] && echo "Y" > /sys/module/snd_hda_intel/parameters/power_save_controller 2>/dev/null || true
+}
+
+set_cpu_freq_cap() {
+    local max_khz="$1"
+    for max in /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq; do
+        [[ -f "$max" ]] && echo "$max_khz" > "$max" 2>/dev/null || true
+    done
+}
+
+restore_cpu_freq_max() {
+    for cpu in /sys/devices/system/cpu/cpu*/cpufreq; do
+        if [[ -f "${cpu}/cpuinfo_max_freq" && -f "${cpu}/scaling_max_freq" ]]; then
+            cat "${cpu}/cpuinfo_max_freq" > "${cpu}/scaling_max_freq" 2>/dev/null || true
+        fi
+    done
+}
+
+set_bluetooth_power() {
+    local mode="$1" # "block" or "unblock"
+    if command -v rfkill >/dev/null 2>&1; then
+        rfkill "$mode" bluetooth 2>/dev/null || true
+    fi
+}
+
+set_kernel_ultra_saving() {
+    local enable="$1"
+    if [[ "$enable" == "1" ]]; then
+        echo 5 > /proc/sys/vm/laptop_mode 2>/dev/null || true
+        echo 6000 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
+        echo 0 > /proc/sys/kernel/nmi_watchdog 2>/dev/null || true
+        for u in /sys/bus/usb/devices/*/power/control; do
+            [[ -f "$u" ]] && echo "auto" > "$u" 2>/dev/null || true
+        done
+    else
+        echo 0 > /proc/sys/vm/laptop_mode 2>/dev/null || true
+        echo 1500 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
+    fi
+}
+
+set_backlight_percentage() {
+    local pct="$1"
+    for b in /sys/class/backlight/*/max_brightness; do
+        if [[ -f "$b" ]]; then
+            local max val
+            max=$(cat "$b" 2>/dev/null || echo 255)
+            val=$(( max * pct / 100 ))
+            [[ "$val" -lt 1 ]] && val=1
+            echo "$val" > "$(dirname "$b")/brightness" 2>/dev/null || true
+        fi
+    done
+}
+
+restore_ultra_saving_overrides() {
+    restore_cpu_freq_max
+    set_bluetooth_power "unblock"
+    set_kernel_ultra_saving 0
 }
 
 set_dgpu_power() {
@@ -277,6 +334,7 @@ apply_priority_scheduling() {
 apply_level() {
     local lvl="$1"
     elevate_if_needed "$lvl"
+    restore_ultra_saving_overrides
 
     case "$lvl" in
         1)
@@ -473,6 +531,48 @@ apply_auto_profile() {
     echo "$ac_state" > "$LAST_AC_FILE" 2>/dev/null || true
 }
 
+apply_ultra_saving() {
+    elevate_if_needed "ultra"
+
+    echo -e "${BOLD}${MAGENTA}===================================================================${NC}"
+    echo -e "${BOLD}${MAGENTA}🔋 ENGAGING ULTRA SAVING MODE (EXTREME BATTERY PARITY <2.8W)${NC}"
+    echo -e "${BOLD}${MAGENTA}===================================================================${NC}"
+
+    # 1. AMD CPU: Governor powersave, EPP power, Boost 0, Max Freq Capped at 1.8 GHz
+    set_cpu_governor "powersave"
+    set_cpu_epp "power"
+    set_cpu_boost 0
+    set_cpu_freq_cap 1800000
+
+    # 2. NVIDIA dGPU: Force D3cold on all sub-devices (01:00.*)
+    set_dgpu_power "auto" 0
+
+    # 3. Docker CUDA containers: Stop VRAM-holding containers if running to allow 0W D3cold
+    for c in lfm3-openai-api spark-cuda-server ollama; do
+        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${c}$"; then
+            echo -e "  ${YELLOW}⏸️ Stopping CUDA container ${c} to allow NVIDIA RTX 2050 D3cold (0.0W)...${NC}"
+            docker stop "$c" >/dev/null 2>&1 || true
+        fi
+    done
+
+    # 4. Networking & Radios: Wi-Fi aggressive power save ON, Bluetooth OFF
+    set_wifi_powersave "on"
+    set_bluetooth_power "block"
+
+    # 5. Display: Screen brightness set to 30%
+    set_backlight_percentage 30
+
+    # 6. PCIe, USB, Audio & Kernel Knobs
+    set_pcie_aspm "powersupersave"
+    set_pci_runtime_pm "auto"
+    set_audio_powersave 1
+    set_kernel_ultra_saving 1
+    apply_priority_scheduling
+
+    echo "ultra" > "$STATE_FILE" 2>/dev/null || true
+    echo -e "${BOLD}${GREEN}✅ Ultra Saving Active: CPU Capped at 1.8GHz, Boost=0, dGPU D3cold, Wi-Fi PS=on, BT=off, Screen=40Hz/30%, ASPM=powersupersave (<2.8W Total Draw)${NC}"
+}
+
 apply_periodic_check() {
     elevate_if_needed "periodic"
 
@@ -573,6 +673,17 @@ show_status() {
     echo -e "${BOLD}AMD CPU Policy:${NC}     Governor=${gov} | EPP=${epp} | Boost=${boost} (0=Off, 1=On)"
     echo -e "${BOLD}PCIe ASPM Policy:${NC}   ${aspm}"
 
+    # Wi-Fi & Bluetooth Telemetry
+    local wifi_ps="unknown" bt_st="unknown" max_freq="unknown"
+    if command -v iw >/dev/null 2>&1; then
+        wifi_ps="$(iw dev wlo1 get power_save 2>/dev/null | awk '{print $3}' || echo "N/A")"
+    fi
+    if command -v rfkill >/dev/null 2>&1; then
+        rfkill list bluetooth | grep -q "Soft blocked: yes" && bt_st="Blocked (Off)" || bt_st="Active (On)"
+    fi
+    [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq ]] && max_freq="$(awk '{printf "%.1f GHz", $1/1000000}' /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null || echo "N/A")"
+    echo -e "${BOLD}Radios & Freq Cap:${NC}  Wi-Fi PowerSave=${wifi_ps} | Bluetooth=${bt_st} | Max Freq Cap=${max_freq}"
+
     # CPU Frequencies Sample
     echo -e "${BOLD}CPU Core Freqs:${NC}     $(grep "cpu MHz" /proc/cpuinfo 2>/dev/null | head -n 4 | awk '{printf "Core" NR-1 ": " $4 " MHz  "}') ..."
 
@@ -632,6 +743,15 @@ show_thermal_detailed() {
 
 MODE="${1:-default}"
 
+# Switch display refresh mode in user session (40Hz for ultra, 60Hz otherwise) before elevating to root
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    if [[ "$MODE" =~ ^(ultra|ultra-save|ultra-saving|powersaver|extreme)$ ]]; then
+        kscreen-doctor output.eDP-1.mode.1920x1080@40 >/dev/null 2>&1 || true
+    elif [[ "$MODE" != "status" && "$MODE" != "temp" && "$MODE" != "thermal" && "$MODE" != "thermals" ]]; then
+        kscreen-doctor output.eDP-1.mode.1920x1080@60 >/dev/null 2>&1 || true
+    fi
+fi
+
 # Elevate to root via sudo for modifying actions before acquiring mutex lock
 if [[ "$MODE" != "status" && "$MODE" != "temp" && "$MODE" != "thermal" && "$MODE" != "thermals" ]]; then
     if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
@@ -655,8 +775,11 @@ case "$MODE" in
     super|eco)
         apply_level 5
         ;;
-    super+|ultra|superplus)
+    super+|superplus)
         apply_level 3
+        ;;
+    ultra|ultra-save|ultra-saving|powersaver|extreme)
+        apply_ultra_saving
         ;;
     auto)
         apply_auto_profile
@@ -678,7 +801,7 @@ case "$MODE" in
         show_thermal_detailed
         ;;
     *)
-        echo -e "${RED}Usage: power_tune.sh [1-10|default|def|auto|reset|ac|bat|super|super+|burst [sec]|status|temp]${NC}"
+        echo -e "${RED}Usage: power_tune.sh [1-10|default|def|auto|reset|ac|bat|super|super+|ultra|ultra-saving|burst [sec]|status|temp]${NC}"
         exit 1
         ;;
 esac
