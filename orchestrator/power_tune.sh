@@ -203,6 +203,12 @@ elevate_if_needed() {
 
 set_cpu_epp() {
     local val="$1"
+    # amd-pstate-epp requires powersave governor before accepting power/balance_* EPP profiles
+    if [[ "$val" != "performance" ]]; then
+        for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+            [[ -f "$gov" ]] && echo "powersave" > "$gov" 2>/dev/null || true
+        done
+    fi
     for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
         [[ -f "$epp" ]] && echo "$val" > "$epp" 2>/dev/null || true
     done
@@ -249,9 +255,10 @@ set_audio_powersave() {
 set_dgpu_power() {
     local mode="$1" # "auto" or "on"
     local tgp="${2:-0}"
-    if [[ -f /sys/bus/pci/devices/0000:01:00.0/power/control ]]; then
-        echo "$mode" > /sys/bus/pci/devices/0000:01:00.0/power/control 2>/dev/null || true
-    fi
+    # Target all sub-functions of NVIDIA dGPU (01:00.0 VGA and 01:00.1 Audio)
+    for dev in /sys/bus/pci/devices/0000:01:00.*/power/control; do
+        [[ -f "$dev" ]] && echo "$mode" > "$dev" 2>/dev/null || true
+    done
     if [[ "$tgp" -gt 0 ]] && command -v nvidia-smi >/dev/null 2>&1; then
         timeout 1.5s nvidia-smi -pl "$tgp" >/dev/null 2>&1 || true
     fi
@@ -325,9 +332,9 @@ apply_level() {
             echo -e "${MAGENTA}🌿 Level 4 Active: Adaptive Eco Short (~4.5W | EPP=balance_power, 3s Burst, ASPM=powersave, dGPU=0W)${NC}"
             ;;
         5)
-            # Level 5: Super Power Saving 5s Burst (~5.5W - Default 30-80%)
+            # Level 5: Super Power Saving (~5.0W - Default Battery Mode)
             set_cpu_epp "balance_power"
-            set_cpu_boost 1
+            set_cpu_boost 0
             set_cpu_governor "powersave"
             set_pcie_aspm "powersave"
             set_pci_runtime_pm "auto"
@@ -335,7 +342,7 @@ apply_level() {
             set_audio_powersave 5
             set_dgpu_power "auto" 0
             apply_priority_scheduling
-            echo -e "${GREEN}🍃 Level 5 Active: Super Power Saving (~5.5W | EPP=balance_power, 5s Dynamic Burst, ASPM=powersave, dGPU=0W)${NC}"
+            echo -e "${GREEN}🍃 Level 5 Active: Super Power Saving (~5.0W | EPP=balance_power, Boost=0, ASPM=powersave, dGPU=0W)${NC}"
             ;;
         6)
             # Level 6: Balanced Battery Race-to-Sleep (~7.0W - Default >80%)
@@ -452,15 +459,12 @@ apply_auto_profile() {
     elif [[ "$cap" -le 15 ]]; then
         target_level=1
         echo -e "${RED}🪫 Critical Battery (≤15%) → Engaging Level 1 (Emergency Ultra-Eco <3W)${NC}"
-    elif [[ "$cap" -le 30 ]]; then
+    elif [[ "$cap" -le 35 ]]; then
         target_level=3
-        echo -e "${MAGENTA}🛑 Low Battery (16-30%) → Engaging Level 3 (Super+ Power Saving <4W)${NC}"
-    elif [[ "$cap" -le 80 ]]; then
-        target_level=5
-        echo -e "${GREEN}🍃 Battery Medium (31-80%) → Engaging Level 5 (Super Power Saving 5s Burst)${NC}"
+        echo -e "${MAGENTA}🛑 Low Battery (16-35%) → Engaging Level 3 (Super+ Power Saving <4W)${NC}"
     else
-        target_level=6
-        echo -e "${YELLOW}🔋 Battery High (>80%) → Engaging Level 6 (Balanced Race-to-Sleep)${NC}"
+        target_level=5
+        echo -e "${GREEN}🍃 Battery Active (>35%) → Engaging Level 5 (Super Power Saving 3.3GHz Eco <5.0W)${NC}"
     fi
 
     apply_level "$target_level"
