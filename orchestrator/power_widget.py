@@ -25,7 +25,7 @@ from pathlib import Path
 # Dual PyQt6 / PyQt5 Compatibility Layer
 try:
     from PyQt6.QtWidgets import (
-        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider,
+        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider, QLineEdit,
         QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
         QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
     )
@@ -38,7 +38,7 @@ try:
     QT_VERSION = 6
 except ImportError:
     from PyQt5.QtWidgets import (
-        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider,
+        QApplication, QWidget, QSystemTrayIcon, QMenu, QSlider, QLineEdit,
         QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
         QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
     )
@@ -69,11 +69,16 @@ def run_sudo_tune(*args):
 class LiquidGlassCard(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("liquidCard")
         self.setStyleSheet("""
-            QFrame {
+            #liquidCard {
                 background-color: rgba(22, 25, 38, 0.75);
                 border: 1px solid rgba(0, 229, 255, 0.18);
                 border-radius: 12px;
+            }
+            QLabel {
+                border: none;
+                background: transparent;
             }
         """)
 
@@ -285,11 +290,45 @@ class PowerControlWidget(QWidget):
         dial_header = QHBoxLayout()
         dial_title = QLabel("⚡ POWER SCALING DIAL", self)
         dial_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
-        self.dial_level_label = QLabel("Level 5: Eco (~5.0W)", self)
+        
+        dial_val_container = QHBoxLayout()
+        dial_val_container.setSpacing(4)
+        lvl_lbl = QLabel("Level", self)
+        lvl_lbl.setStyleSheet("color: #8e92a8; font-size: 11px; font-weight: bold;")
+
+        self.dial_input = QLineEdit("5", self)
+        self.dial_input.setFixedWidth(34)
+        self.dial_input.setFixedHeight(22)
+        self.dial_input.setAlignment(Qt.AlignCenter)
+        self.dial_input.setToolTip("Click to type level (1–10) and press Enter")
+        self.dial_input.setStyleSheet("""
+            QLineEdit {
+                background-color: rgba(0, 229, 255, 0.12);
+                color: #00e5ff;
+                border: 1px solid #00e5ff;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0;
+            }
+            QLineEdit:focus {
+                background-color: rgba(0, 229, 255, 0.28);
+                border: 1px solid #ffffff;
+                color: #ffffff;
+            }
+        """)
+        self.dial_input.returnPressed.connect(self.on_dial_input_entered)
+
+        self.dial_level_label = QLabel("· Eco (~5.0W)", self)
         self.dial_level_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+
+        dial_val_container.addWidget(lvl_lbl)
+        dial_val_container.addWidget(self.dial_input)
+        dial_val_container.addWidget(self.dial_level_label)
+
         dial_header.addWidget(dial_title)
         dial_header.addStretch()
-        dial_header.addWidget(self.dial_level_label)
+        dial_header.addLayout(dial_val_container)
         dial_layout.addLayout(dial_header)
 
         # Slider
@@ -299,8 +338,6 @@ class PowerControlWidget(QWidget):
             self.power_slider = QSlider(Qt.Horizontal, self)
         self.power_slider.setRange(1, 10)
         self.power_slider.setValue(5)
-        self.power_slider.setTickPosition(QSlider.TickPosition.TicksBelow if QT_VERSION == 6 else QSlider.TicksBelow)
-        self.power_slider.setTickInterval(1)
         self.power_slider.setStyleSheet("""
             QSlider::groove:horizontal {
                 height: 6px;
@@ -326,6 +363,10 @@ class PowerControlWidget(QWidget):
         """)
         self.power_slider.valueChanged.connect(self.on_slider_change)
         dial_layout.addWidget(self.power_slider)
+
+        # Graduated Tick Lines Ruler (1 to 10)
+        dial_ticks = self.create_tick_bar([(i, str(i)) for i in range(1, 11)], lambda v: self.set_mode(str(v)), "#00e5ff")
+        dial_layout.addLayout(dial_ticks)
 
         # Quick Preset Buttons
         presets_layout = QHBoxLayout()
@@ -353,21 +394,94 @@ class PowerControlWidget(QWidget):
         disp_header = QHBoxLayout()
         disp_title = QLabel("🖥️ DISPLAY REFRESH RATE", self)
         disp_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
-        self.disp_status_label = QLabel("60 Hz (Auto)", self)
-        self.disp_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+
+        disp_val_container = QHBoxLayout()
+        disp_val_container.setSpacing(4)
+
+        self.disp_input = QLineEdit("60", self)
+        self.disp_input.setFixedWidth(46)
+        self.disp_input.setFixedHeight(22)
+        self.disp_input.setAlignment(Qt.AlignCenter)
+        self.disp_input.setToolTip("Click to type '40', '60', or 'auto' and press Enter")
+        self.disp_input.setStyleSheet("""
+            QLineEdit {
+                background-color: rgba(0, 230, 118, 0.12);
+                color: #00e676;
+                border: 1px solid #00e676;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0;
+            }
+            QLineEdit:focus {
+                background-color: rgba(0, 230, 118, 0.28);
+                border: 1px solid #ffffff;
+                color: #ffffff;
+            }
+        """)
+        self.disp_input.returnPressed.connect(self.on_disp_input_entered)
+
+        self.disp_status_label = QLabel("Hz · Fluid (60 FPS)", self)
+        self.disp_status_label.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+
+        disp_val_container.addWidget(self.disp_input)
+        disp_val_container.addWidget(self.disp_status_label)
+
         disp_header.addWidget(disp_title)
         disp_header.addStretch()
-        disp_header.addWidget(self.disp_status_label)
+        disp_header.addLayout(disp_val_container)
         disp_layout.addLayout(disp_header)
 
+        # Refresh Slider (1: 40Hz Eco, 2: Auto Dynamic, 3: 60Hz Fluid)
+        if QT_VERSION == 6:
+            self.disp_slider = QSlider(Qt.Orientation.Horizontal, self)
+        else:
+            self.disp_slider = QSlider(Qt.Horizontal, self)
+        self.disp_slider.setRange(1, 3)
+        self.disp_slider.setValue(3)
+        self.disp_slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(255, 255, 255, 0.12);
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff9100, stop:0.5 #00e5ff, stop:1 #00e676);
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #ffffff;
+                border: 2px solid #00e676;
+                width: 16px;
+                margin-top: -5px;
+                margin-bottom: -5px;
+                border-radius: 8px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: #00e676;
+                border: 2px solid #ffffff;
+            }
+        """)
+        self.disp_slider.valueChanged.connect(self.on_disp_slider_change)
+        disp_layout.addWidget(self.disp_slider)
+
+        # Graduated Tick Lines Ruler (40 Hz, Auto, 60 Hz)
+        disp_ticks = self.create_tick_bar([
+            (1, "40 Hz (Eco)"),
+            (2, "Auto (≤80%)"),
+            (3, "60 Hz (Fluid)")
+        ], lambda v: self.set_refresh_by_step(v), "#00e676")
+        disp_layout.addLayout(disp_ticks)
+
+        # Quick Presets Buttons
         disp_btns = QHBoxLayout()
         disp_btns.setSpacing(6)
-        btn_disp_auto = self.create_pill_btn("🔄 Auto (40Hz ≤80%)", "#00e5ff", lambda: self.set_refresh("auto"))
-        btn_disp_60 = self.create_pill_btn("⬆️ Force 60Hz", "#00e676", lambda: self.set_refresh("60"))
         btn_disp_40 = self.create_pill_btn("⬇️ Force 40Hz", "#ff9100", lambda: self.set_refresh("40"))
+        btn_disp_auto = self.create_pill_btn("🔄 Auto (≤80%)", "#00e5ff", lambda: self.set_refresh("auto"))
+        btn_disp_60 = self.create_pill_btn("⬆️ Force 60Hz", "#00e676", lambda: self.set_refresh("60"))
+        disp_btns.addWidget(btn_disp_40)
         disp_btns.addWidget(btn_disp_auto)
         disp_btns.addWidget(btn_disp_60)
-        disp_btns.addWidget(btn_disp_40)
         disp_layout.addLayout(disp_btns)
         container_layout.addWidget(display_card)
 
@@ -380,11 +494,42 @@ class PowerControlWidget(QWidget):
         bright_header = QHBoxLayout()
         bright_title = QLabel("☀️ SCREEN BRIGHTNESS", self)
         bright_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
-        self.bright_level_label = QLabel("100% (~3.8W)", self)
+        
+        bright_val_container = QHBoxLayout()
+        bright_val_container.setSpacing(4)
+
+        self.bright_input = QLineEdit("100", self)
+        self.bright_input.setFixedWidth(40)
+        self.bright_input.setFixedHeight(22)
+        self.bright_input.setAlignment(Qt.AlignCenter)
+        self.bright_input.setToolTip("Click to type brightness (5–100%) and press Enter")
+        self.bright_input.setStyleSheet("""
+            QLineEdit {
+                background-color: rgba(255, 214, 0, 0.12);
+                color: #ffd600;
+                border: 1px solid #ffd600;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0;
+            }
+            QLineEdit:focus {
+                background-color: rgba(255, 214, 0, 0.28);
+                border: 1px solid #ffffff;
+                color: #ffffff;
+            }
+        """)
+        self.bright_input.returnPressed.connect(self.on_bright_input_entered)
+
+        self.bright_level_label = QLabel("% (~3.8W)", self)
         self.bright_level_label.setStyleSheet("color: #ffd600; font-size: 11px; font-weight: bold;")
+
+        bright_val_container.addWidget(self.bright_input)
+        bright_val_container.addWidget(self.bright_level_label)
+
         bright_header.addWidget(bright_title)
         bright_header.addStretch()
-        bright_header.addWidget(self.bright_level_label)
+        bright_header.addLayout(bright_val_container)
         bright_layout.addLayout(bright_header)
 
         # Brightness Slider
@@ -419,6 +564,10 @@ class PowerControlWidget(QWidget):
         """)
         self.bright_slider.valueChanged.connect(self.on_brightness_change)
         bright_layout.addWidget(self.bright_slider)
+
+        # Graduated Tick Lines Ruler (5%, 25%, 50%, 75%, 100%)
+        bright_ticks = self.create_tick_bar([(5, "5%"), (25, "25%"), (50, "50%"), (75, "75%"), (100, "100%")], lambda v: self.set_brightness(v), "#ffd600")
+        bright_layout.addLayout(bright_ticks)
 
         # Brightness Quick Presets
         bright_presets = QHBoxLayout()
@@ -517,6 +666,49 @@ class PowerControlWidget(QWidget):
         container_layout.addWidget(gpu_card)
 
         main_layout.addWidget(self.container)
+
+    def create_tick_bar(self, ticks_data, on_click_callback, accent_color="#00e5ff"):
+        """Creates an aligned graduated tick ruler with clickable lines and labels."""
+        bar = QHBoxLayout()
+        bar.setContentsMargins(8, 2, 8, 2)
+        bar.setSpacing(0)
+        total = len(ticks_data)
+        for idx, (val, label_text) in enumerate(ticks_data):
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            col.setAlignment(Qt.AlignCenter)
+            
+            line = QFrame(self)
+            line.setFixedSize(1, 6)
+            line.setStyleSheet("background-color: rgba(255, 255, 255, 0.35); border: none;")
+            line.setCursor(QCursor(Qt.PointingHandCursor if QT_VERSION == 6 else Qt.PointingHandCursor))
+            line.mousePressEvent = lambda e, v=val: on_click_callback(v)
+            
+            lbl = QLabel(label_text, self)
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.setStyleSheet(f"""
+                QLabel {{
+                    color: #8e92a8;
+                    font-size: 9px;
+                    font-weight: bold;
+                    border: none;
+                    background: transparent;
+                    padding: 1px 2px;
+                }}
+                QLabel:hover {{
+                    color: {accent_color};
+                    font-weight: bold;
+                }}
+            """)
+            lbl.setCursor(QCursor(Qt.PointingHandCursor if QT_VERSION == 6 else Qt.PointingHandCursor))
+            lbl.mousePressEvent = lambda e, v=val: on_click_callback(v)
+            
+            col.addWidget(line, 0, Qt.AlignCenter)
+            col.addWidget(lbl, 0, Qt.AlignCenter)
+            bar.addLayout(col)
+            if idx < total - 1:
+                bar.addStretch(1)
+        return bar
 
     def create_pill_btn(self, text, accent_color, callback):
         btn = QPushButton(text, self)
@@ -712,7 +904,24 @@ class PowerControlWidget(QWidget):
         ref_over_val = ref_override.read_text().strip() if ref_override.exists() else "auto"
         ref_rate = Path("/run/op-refresh-rate")
         cur_hz = ref_rate.read_text().strip() if ref_rate.exists() else "60"
-        self.disp_status_label.setText(f"{cur_hz} Hz ({ref_over_val})")
+
+        if hasattr(self, 'disp_slider') and not self.disp_slider.isSliderDown():
+            self.disp_slider.blockSignals(True)
+            if ref_over_val == "40":
+                self.disp_slider.setValue(1)
+            elif ref_over_val == "auto":
+                self.disp_slider.setValue(2)
+            elif ref_over_val == "60":
+                self.disp_slider.setValue(3)
+            self.disp_slider.blockSignals(False)
+
+        if hasattr(self, 'disp_input') and not self.disp_input.hasFocus():
+            self.disp_input.setText(ref_over_val if ref_over_val != "auto" else cur_hz)
+
+        desc = "· Eco (-0.8W)" if cur_hz == "40" else "· Fluid (60 FPS)"
+        if ref_over_val == "auto":
+            desc += " [Auto]"
+        self.disp_status_label.setText(f"Hz {desc}")
 
         # 4b. Brightness Telemetry Sync
         cur_b_out = run_cmd(["qdbus6", "org.kde.Solid.PowerManagement", "/org/kde/Solid/PowerManagement/Actions/BrightnessControl",
@@ -723,8 +932,10 @@ class PowerControlWidget(QWidget):
                 self.bright_slider.blockSignals(True)
                 self.bright_slider.setValue(b_pct)
                 self.bright_slider.blockSignals(False)
+                if hasattr(self, 'bright_input') and not self.bright_input.hasFocus():
+                    self.bright_input.setText(str(b_pct))
                 w_est = 0.5 + (b_pct / 100.0) * 3.3
-                self.bright_level_label.setText(f"{b_pct}% (~{w_est:.1f}W)")
+                self.bright_level_label.setText(f"% (~{w_est:.1f}W)")
 
         # 5. Radio Telemetry (Wi-Fi PS, Wi-Fi Radio, BT)
         wf_ps = "auto"
@@ -768,8 +979,27 @@ class PowerControlWidget(QWidget):
             except Exception:
                 self.gpu_apps_label.setText("GPU Apps: Clean")
 
+    def on_dial_input_entered(self):
+        text = self.dial_input.text().strip()
+        if text.isdigit():
+            val = max(1, min(10, int(text)))
+            self.dial_input.setText(str(val))
+            self.set_mode(str(val))
+        elif text.lower() in ["u", "ultra"]:
+            self.set_mode("ultra")
+        elif text.lower() in ["a", "auto"]:
+            self.set_mode("auto")
+
+    def on_bright_input_entered(self):
+        text = self.bright_input.text().strip().replace("%", "")
+        if text.isdigit():
+            val = max(5, min(100, int(text)))
+            self.bright_input.setText(str(val))
+            self.set_brightness(val)
+
     def on_slider_change(self, val):
-        self.dial_level_label.setText(f"Level {val}")
+        if hasattr(self, 'dial_input') and not self.dial_input.hasFocus():
+            self.dial_input.setText(str(val))
         self.set_mode(str(val))
 
     def set_mode(self, mode):
@@ -778,19 +1008,37 @@ class PowerControlWidget(QWidget):
             self.power_slider.blockSignals(True)
             self.power_slider.setValue(int(mode))
             self.power_slider.blockSignals(False)
-            self.dial_level_label.setText(f"Level {mode}")
+            if hasattr(self, 'dial_input') and not self.dial_input.hasFocus():
+                self.dial_input.setText(mode)
+            desc_map = {
+                "1": "· Ultra-Eco (<3W)",
+                "2": "· Deep Eco (~3.5W)",
+                "3": "· Smooth Battery (~4.0W)",
+                "4": "· Balanced Light (~4.5W)",
+                "5": "· Eco (~5.0W)",
+                "6": "· Performance Light (~7W)",
+                "7": "· Workstation Eco (~12W)",
+                "8": "· Turbo High (~25W)",
+                "9": "· Pro Compute (~35W)",
+                "10": "· AC Max Unleashed (45W)"
+            }
+            self.dial_level_label.setText(desc_map.get(mode, f"· Level {mode}"))
         elif mode == "ultra":
             self.power_slider.blockSignals(True)
             self.power_slider.setValue(1)
             self.power_slider.blockSignals(False)
-            self.dial_level_label.setText("⚡ Ultra-Saving (<2.5W)")
+            if hasattr(self, 'dial_input') and not self.dial_input.hasFocus():
+                self.dial_input.setText("1")
+            self.dial_level_label.setText("· Ultra-Saving (<2.5W)")
         elif mode == "auto":
-            self.dial_level_label.setText("🔄 Dynamic Auto")
+            self.dial_level_label.setText("· Dynamic Auto")
         self.update_telemetry()
 
     def on_brightness_change(self, val):
+        if hasattr(self, 'bright_input') and not self.bright_input.hasFocus():
+            self.bright_input.setText(str(val))
         w_est = 0.5 + (val / 100.0) * 3.3
-        self.bright_level_label.setText(f"{val}% (~{w_est:.1f}W)")
+        self.bright_level_label.setText(f"% (~{w_est:.1f}W)")
         raw_val = int(val * 100)
         run_cmd(["qdbus6", "org.kde.Solid.PowerManagement", "/org/kde/Solid/PowerManagement/Actions/BrightnessControl",
                  "org.kde.Solid.PowerManagement.Actions.BrightnessControl.setBrightnessSilent", str(raw_val)])
@@ -802,8 +1050,38 @@ class PowerControlWidget(QWidget):
             self.bright_slider.blockSignals(False)
         self.on_brightness_change(pct)
 
+    def on_disp_slider_change(self, val):
+        mapping = {1: "40", 2: "auto", 3: "60"}
+        mode = mapping.get(val, "auto")
+        self.set_refresh(mode)
+
+    def set_refresh_by_step(self, step):
+        mapping = {1: "40", 2: "auto", 3: "60"}
+        mode = mapping.get(step, "auto")
+        self.set_refresh(mode)
+
+    def on_disp_input_entered(self):
+        text = self.disp_input.text().strip().lower()
+        if "40" in text:
+            self.set_refresh("40")
+        elif "60" in text:
+            self.set_refresh("60")
+        elif "auto" in text or text in ["a", "dyn"]:
+            self.set_refresh("auto")
+
     def set_refresh(self, hz):
         run_sudo_tune("refresh", hz)
+        if hasattr(self, 'disp_slider'):
+            self.disp_slider.blockSignals(True)
+            if hz == "40":
+                self.disp_slider.setValue(1)
+            elif hz == "auto":
+                self.disp_slider.setValue(2)
+            elif hz == "60":
+                self.disp_slider.setValue(3)
+            self.disp_slider.blockSignals(False)
+        if hasattr(self, 'disp_input') and not self.disp_input.hasFocus():
+            self.disp_input.setText(hz)
         self.update_telemetry()
 
     def set_wifi_ps(self, val):
