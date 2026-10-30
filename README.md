@@ -88,6 +88,13 @@ op power reset       # Reset power profile to dynamic auto mode
 op power burst [sec] # Trigger temporary turbo boost (default: 5 seconds)
 op power status      # Show live power source, battery discharge wattage & CPU EPP
 
+# Dual Active Fan Control (HP Victus 15 Patched EC WMI Driver)
+op fan status        # Query live dual RPM, PWM values and ACPI platform profile
+op fan auto          # Restore dynamic BIOS thermal curve
+op fan silent        # Engage 0 RPM silent mode (low-power profile)
+op fan max           # Engage 100% Max Turbo Boost
+op fan <0..100>      # Set manual fan speed percentage (0–100%)
+
 # Start Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
 op start spark
 

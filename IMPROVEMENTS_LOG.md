@@ -38,3 +38,36 @@
 - **Idle Power Draw**: Reduced from ~12.5W to **< 3.0W** in Ultra-Eco (Level 1) mode with screen dimmed and 40Hz engaged.
 - **Estimated Battery Life**: Increased from ~3.2 hours to **11.5 – 13.5+ hours** on 40.5 Wh battery.
 - **GPU Sleep State**: NVIDIA RTX 2050 Mobile confirmed in `D3cold` (0.0W draw) when no 3D applications are running.
+
+---
+
+## [2026-10-30] HP Victus 15 Dual Active Fan Unlocking & Liquid-Glass Control Center Integration
+
+### 1. Problem & Upstream Gap
+- HP Victus 15 Gaming Laptop (`15-fb1xxx`, Motherboard DMI Board ID `8C30`) dual centrifugal fans (CPU & GPU) operated on locked BIOS thermal curves with no manual control or RPM telemetry under Linux.
+- Upstream kernel module `hp-wmi` contained an incomplete whitelist of older Victus boards (`8BD4`, `8BD5`, `8C99`, `8C9C`), omitting `8C30`.
+- As a consequence, `active_board_params` remained NULL, preventing the creation of `/sys/firmware/acpi/platform_profile` and all fan hwmon sysfs nodes.
+
+### 2. Solutions Delivered
+1. **Kernel Driver Patch (`drivers/hp-wmi-patch/`)**:
+   - Patched `hp-wmi.c` adding DMI board match for `8C30` mapped to `victus_s_board_params`.
+   - Fixed missing `ACPI_AC_CLASS` definition for out-of-tree builds.
+   - Built against `linux-lts-headers 6.18.55-1`, compressed with `zstd`, installed to `/usr/lib/modules/$(uname -r)/updates/hp-wmi.ko.zst`, and ran `depmod -a`.
+   - Verified permanent module precedence over upstream kernel modules.
+2. **Unlocked Hardware Endpoints**:
+   - `fan1_input` (CPU Fan RPM, 0–5200+ RPM) & `fan2_input` (GPU Fan RPM, 0–5500+ RPM).
+   - `pwm1` & `pwm2` (Manual PWM 0–255).
+   - `pwm1_enable` (`0` = Max Boost, `1` = Manual PWM, `2` = Auto BIOS curve).
+   - `/sys/firmware/acpi/platform_profile` (`low-power`, `balanced`, `performance`).
+3. **Control Center GUI (`orchestrator/power_widget.py`)**:
+   - Added `🌪️ DUAL ACTIVE FANS` card with live dual RPM meters, numeric input, slider (0–100%), graduated tick lines, and quick presets (`Silent`, `Auto BIOS`, `Max Turbo`).
+   - Integrated custom neon-styled `QScrollArea` wrapping all cards for seamless display scaling.
+   - Added fan mode toggle actions to the KDE Plasma system tray context menu.
+4. **Terminal TUI & Master CLI (`orchestrator/power_tui.py` & `power_tune.sh` / `op.sh`)**:
+   - Added real-time Dual Active Fans display box in TUI with `[F]` hotkey to cycle modes.
+   - Added `op fan status`, `op fan auto`, `op fan silent`, `op fan max`, and `op fan <0..100>`.
+
+### 3. Empirical Verification
+- **Dual Fan Manual PWM**: Successfully spun fans up to 2600 RPM manually and returned to silent 0 RPM / auto curve.
+- **Real-Time Telemetry**: Validated live telemetry reporting (e.g. CPU Fan 1000 RPM, GPU Fan 1900 RPM) during compilation.
+- **GUI Alignment**: Verified through live desktop screenshot that widget displays all components with zero visual clipping.

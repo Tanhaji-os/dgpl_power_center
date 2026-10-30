@@ -403,6 +403,80 @@ apply_bluetooth_mode() {
     fi
 }
 
+handle_fan_action() {
+    local action="${1:-status}"
+    local hp_hwmon=""
+    for h in /sys/devices/platform/hp-wmi/hwmon/hwmon*; do
+        if [[ -f "$h/fan1_input" ]]; then
+            hp_hwmon="$h"
+            break
+        fi
+    done
+
+    if [[ -z "$hp_hwmon" ]]; then
+        echo '{"error": "hp-wmi hwmon node not found"}'
+        return 1
+    fi
+
+    case "$action" in
+        status)
+            local fan1 fan2 pwm1 pwm2 pwm_en plat_prof
+            fan1=$(cat "$hp_hwmon/fan1_input" 2>/dev/null || echo 0)
+            fan2=$(cat "$hp_hwmon/fan2_input" 2>/dev/null || echo 0)
+            pwm1=$(cat "$hp_hwmon/pwm1" 2>/dev/null || echo 0)
+            pwm2=$(cat "$hp_hwmon/pwm2" 2>/dev/null || echo 0)
+            pwm_en=$(cat "$hp_hwmon/pwm1_enable" 2>/dev/null || echo 2)
+            plat_prof=$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo "balanced")
+            echo "{\"fan1_rpm\": $fan1, \"fan2_rpm\": $fan2, \"pwm1\": $pwm1, \"pwm2\": $pwm2, \"pwm1_enable\": $pwm_en, \"platform_profile\": \"$plat_prof\"}"
+            ;;
+        max|turbo|boost|100)
+            echo 0 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+            echo "performance" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+            echo "max" > /run/op-fan-override 2>/dev/null || true
+            echo -e "${GREEN}🌪️ Dual Fans set to MAX TURBO BOOST (pwm1_enable=0, performance)${NC}"
+            ;;
+        silent|quiet|0)
+            echo "low-power" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+            echo 1 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+            echo 0 > "$hp_hwmon/pwm1" 2>/dev/null || true
+            echo 0 > "$hp_hwmon/pwm2" 2>/dev/null || true
+            echo "silent" > /run/op-fan-override 2>/dev/null || true
+            echo -e "${GREEN}🤫 Dual Fans set to SILENT (0 RPM / low-power)${NC}"
+            ;;
+        auto|default|reset)
+            echo 2 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+            echo "balanced" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+            rm -f /run/op-fan-override 2>/dev/null || true
+            echo -e "${GREEN}🔄 Dual Fans set to SMART AUTO (BIOS thermal curve)${NC}"
+            ;;
+        set|[0-9]|[1-9][0-9])
+            local pct="${2:-$action}"
+            pct=$(( pct < 0 ? 0 : (pct > 100 ? 100 : pct) ))
+            if (( pct == 0 )); then
+                echo "low-power" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+                echo 1 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+                echo 0 > "$hp_hwmon/pwm1" 2>/dev/null || true
+                echo 0 > "$hp_hwmon/pwm2" 2>/dev/null || true
+                echo "silent" > /run/op-fan-override 2>/dev/null || true
+            elif (( pct == 100 )); then
+                echo 0 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+                echo "performance" > /sys/firmware/acpi/platform_profile 2>/dev/null || true
+                echo "max" > /run/op-fan-override 2>/dev/null || true
+            else
+                local pwm_val=$(( (pct * 255) / 100 ))
+                echo 1 > "$hp_hwmon/pwm1_enable" 2>/dev/null || true
+                echo "$pwm_val" > "$hp_hwmon/pwm1" 2>/dev/null || true
+                echo "$pwm_val" > "$hp_hwmon/pwm2" 2>/dev/null || true
+                echo "$pct" > /run/op-fan-override 2>/dev/null || true
+            fi
+            echo -e "${GREEN}⚙️ Dual Fans set to ${pct}% (PWM: $(( (pct * 255) / 100 )))${NC}"
+            ;;
+        *)
+            echo "Usage: power_tune.sh fan [status|auto|silent|max|set <pct>|<0..100>]"
+            ;;
+    esac
+}
+
 handle_gpu_action() {
     local action="${1:-status}"
     shift || true
@@ -907,6 +981,19 @@ show_status() {
     cur_hz=$(cat "/run/op-refresh-rate" 2>/dev/null || echo "60")
     echo -e "${BOLD}Display Panel:${NC}      Refresh Rate=${cur_hz} Hz (Override=${ref_over})"
 
+    # Dual Active Fans Telemetry
+    local fan1="0" fan2="0" fan_mode="auto" plat_prof="balanced"
+    for h in /sys/devices/platform/hp-wmi/hwmon/hwmon*; do
+        if [[ -f "$h/fan1_input" ]]; then
+            fan1=$(cat "$h/fan1_input" 2>/dev/null || echo 0)
+            fan2=$(cat "$h/fan2_input" 2>/dev/null || echo 0)
+            break
+        fi
+    done
+    [[ -f /run/op-fan-override ]] && fan_mode="$(cat /run/op-fan-override)"
+    [[ -f /sys/firmware/acpi/platform_profile ]] && plat_prof="$(cat /sys/firmware/acpi/platform_profile)"
+    echo -e "${BOLD}Dual Active Fans:${NC}   CPU Fan=${GREEN}${fan1} RPM${NC} | GPU Fan=${GREEN}${fan2} RPM${NC} (Mode=${fan_mode}, ACPI Profile=${plat_prof})"
+
     # CPU Frequencies Sample
     echo -e "${BOLD}CPU Core Freqs:${NC}     $(grep "cpu MHz" /proc/cpuinfo 2>/dev/null | head -n 4 | awk '{printf "Core" NR-1 ": " $4 " MHz  "}') ..."
 
@@ -936,6 +1023,16 @@ show_thermal_detailed() {
     bat_st=$(get_battery_status)
     cpu_val="$(get_cpu_temp_int)"
 
+    local fan1="0" fan2="0" fan_mode="auto"
+    for h in /sys/devices/platform/hp-wmi/hwmon/hwmon*; do
+        if [[ -f "$h/fan1_input" ]]; then
+            fan1=$(cat "$h/fan1_input" 2>/dev/null || echo 0)
+            fan2=$(cat "$h/fan2_input" 2>/dev/null || echo 0)
+            break
+        fi
+    done
+    [[ -f /run/op-fan-override ]] && fan_mode="$(cat /run/op-fan-override)"
+
     echo -e "${BOLD}Hardware Component Thermals:${NC}"
     echo -e "  🔥 ${BOLD}AMD Ryzen 5 7535HS CPU (Tctl):${NC}  ${GREEN}${cpu_temp}${NC} (TjMax: 100°C)"
     echo -e "  🎨 ${BOLD}AMD Radeon 680M iGPU (Edge):${NC}    ${GREEN}${igpu_temp}${NC}"
@@ -944,6 +1041,7 @@ show_thermal_detailed() {
     echo -e "  🧠 ${BOLD}DDR5 RAM SPD Sensor:${NC}            ${GREEN}${ram_temp}${NC}"
     echo -e "  📶 ${BOLD}MediaTek Wi-Fi 6 Module:${NC}        ${GREEN}${wifi_temp}${NC}"
     echo -e "  🔋 ${BOLD}Battery (BAT0 ${bat_cap}%):${NC}               ${GREEN}${bat_st} (${p_watts})${NC}"
+    echo -e "  🌪️ ${BOLD}Dual Active Fans:${NC}              CPU: ${GREEN}${fan1} RPM${NC} | GPU: ${GREEN}${fan2} RPM${NC} (Mode: ${fan_mode})"
     echo ""
 
     if [[ "$cpu_val" -lt 55 ]]; then
@@ -1024,6 +1122,11 @@ case "$MODE" in
         GPU_ACTION="${2:-status}"
         shift 2 || true
         handle_gpu_action "$GPU_ACTION" "$@"
+        ;;
+    fan)
+        FAN_ACTION="${2:-status}"
+        shift 2 || true
+        handle_fan_action "$FAN_ACTION" "$@"
         ;;
     auto)
         apply_auto_profile

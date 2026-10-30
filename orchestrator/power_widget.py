@@ -85,6 +85,12 @@ class LiquidGlassCard(QFrame):
 class PowerControlWidget(QWidget):
     def __init__(self):
         super().__init__()
+        self.pending_fan_pct = None
+        self.fan_debounce_timer = QTimer(self)
+        self.fan_debounce_timer.setSingleShot(True)
+        self.fan_debounce_timer.setInterval(120)
+        self.fan_debounce_timer.timeout.connect(self.apply_fan_slider_value)
+
         self.init_window_flags()
         self.init_ui()
         self.init_tray()
@@ -105,7 +111,10 @@ class PowerControlWidget(QWidget):
             )
             self.setAttribute(Qt.WA_TranslucentBackground)
 
-        self.resize(470, 830)
+        screen = QApplication.primaryScreen()
+        avail_h = screen.availableGeometry().height() if screen else 1080
+        win_h = min(890, avail_h - 60)
+        self.resize(470, win_h)
         self.center_on_screen()
 
         # Dragging & Docking mechanics
@@ -241,6 +250,49 @@ class PowerControlWidget(QWidget):
         header.addWidget(close_btn)
         container_layout.addLayout(header)
 
+        # Scroll Area for Cards Container
+        self.scroll_area = QScrollArea(self.container)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame if QT_VERSION == 6 else QFrame.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if QT_VERSION == 6 else Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setStyleSheet("""
+            QScrollArea {
+                background: transparent;
+                border: none;
+            }
+            QScrollArea > QWidget > QWidget {
+                background: transparent;
+            }
+            QScrollBar:vertical {
+                border: none;
+                background: rgba(255, 255, 255, 0.04);
+                width: 6px;
+                margin: 0px;
+                border-radius: 3px;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(0, 229, 255, 0.35);
+                min-height: 24px;
+                border-radius: 3px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: rgba(0, 229, 255, 0.7);
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: none;
+            }
+        """)
+
+        cards_widget = QWidget()
+        cards_widget.setObjectName("CardsContainer")
+        cards_widget.setStyleSheet("#CardsContainer { background: transparent; }")
+        cards_layout = QVBoxLayout(cards_widget)
+        cards_layout.setContentsMargins(0, 0, 4, 0)
+        cards_layout.setSpacing(10)
+
         # 2. Live Telemetry Strip
         telemetry_card = LiquidGlassCard(self)
         tele_layout = QHBoxLayout(telemetry_card)
@@ -276,10 +328,21 @@ class PowerControlWidget(QWidget):
         bat_box.addWidget(bat_title)
         bat_box.addWidget(self.bat_val)
 
+        # Dual Fans Telemetry Metric
+        fans_box = QVBoxLayout()
+        fans_box.setSpacing(2)
+        fans_title = QLabel("🌪️ FANS", self)
+        fans_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+        self.fans_tele_val = QLabel("0 | 0 RPM", self)
+        self.fans_tele_val.setStyleSheet("color: #ffffff; font-size: 11px; font-weight: bold;")
+        fans_box.addWidget(fans_title)
+        fans_box.addWidget(self.fans_tele_val)
+
         tele_layout.addLayout(cpu_box)
         tele_layout.addLayout(gpu_box)
         tele_layout.addLayout(bat_box)
-        container_layout.addWidget(telemetry_card)
+        tele_layout.addLayout(fans_box)
+        cards_layout.addWidget(telemetry_card)
 
         # 3. 1–10 Calibrated Power Slider Bar
         dial_card = LiquidGlassCard(self)
@@ -383,7 +446,158 @@ class PowerControlWidget(QWidget):
         presets_layout.addWidget(btn_ac)
         dial_layout.addLayout(presets_layout)
 
-        container_layout.addWidget(dial_card)
+        cards_layout.addWidget(dial_card)
+
+        # 4. Dual Active Fan Controller Card
+        fan_card = LiquidGlassCard(self)
+        fan_layout = QVBoxLayout(fan_card)
+        fan_layout.setContentsMargins(12, 10, 12, 10)
+        fan_layout.setSpacing(6)
+
+        fan_header = QHBoxLayout()
+        fan_title = QLabel("🌪️ DUAL ACTIVE FANS", self)
+        fan_title.setStyleSheet("color: #8e92a8; font-size: 10px; font-weight: bold;")
+
+        fan_val_container = QHBoxLayout()
+        fan_val_container.setSpacing(4)
+        fan_mode_lbl = QLabel("Mode", self)
+        fan_mode_lbl.setStyleSheet("color: #8e92a8; font-size: 11px; font-weight: bold;")
+
+        self.fan_input = QLineEdit("Auto", self)
+        self.fan_input.setFixedWidth(46)
+        self.fan_input.setFixedHeight(22)
+        self.fan_input.setAlignment(Qt.AlignCenter)
+        self.fan_input.setToolTip("Click to type 'auto', 'silent', 'max', or 0–100% and press Enter")
+        self.fan_input.setStyleSheet("""
+            QLineEdit {
+                background-color: rgba(0, 229, 255, 0.12);
+                color: #00e5ff;
+                border: 1px solid #00e5ff;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 0;
+            }
+            QLineEdit:focus {
+                background-color: rgba(0, 229, 255, 0.28);
+                border: 1px solid #ffffff;
+                color: #ffffff;
+            }
+        """)
+        self.fan_input.returnPressed.connect(self.on_fan_input_entered)
+
+        self.fan_status_label = QLabel("· Auto (BIOS Curve)", self)
+        self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+
+        fan_val_container.addWidget(fan_mode_lbl)
+        fan_val_container.addWidget(self.fan_input)
+        fan_val_container.addWidget(self.fan_status_label)
+
+        fan_header.addWidget(fan_title)
+        fan_header.addStretch()
+        fan_header.addLayout(fan_val_container)
+        fan_layout.addLayout(fan_header)
+
+        # Dual RPM Badges Strip
+        rpm_strip = QHBoxLayout()
+        rpm_strip.setSpacing(8)
+
+        self.cpu_fan_badge = QLabel("CPU Fan: 0 RPM", self)
+        self.cpu_fan_badge.setStyleSheet("""
+            background-color: rgba(255, 255, 255, 0.05);
+            color: #00e5ff;
+            border: 1px solid rgba(0, 229, 255, 0.25);
+            border-radius: 6px;
+            padding: 3px 8px;
+            font-size: 10px;
+            font-weight: bold;
+        """)
+
+        self.gpu_fan_badge = QLabel("GPU Fan: 0 RPM", self)
+        self.gpu_fan_badge.setStyleSheet("""
+            background-color: rgba(255, 255, 255, 0.05);
+            color: #00e5ff;
+            border: 1px solid rgba(0, 229, 255, 0.25);
+            border-radius: 6px;
+            padding: 3px 8px;
+            font-size: 10px;
+            font-weight: bold;
+        """)
+
+        self.fan_profile_badge = QLabel("Profile: balanced", self)
+        self.fan_profile_badge.setStyleSheet("""
+            background-color: rgba(255, 255, 255, 0.05);
+            color: #8e92a8;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 6px;
+            padding: 3px 8px;
+            font-size: 10px;
+            font-weight: bold;
+        """)
+
+        rpm_strip.addWidget(self.cpu_fan_badge)
+        rpm_strip.addWidget(self.gpu_fan_badge)
+        rpm_strip.addStretch()
+        rpm_strip.addWidget(self.fan_profile_badge)
+        fan_layout.addLayout(rpm_strip)
+
+        # Fan Slider (0 to 100%)
+        if QT_VERSION == 6:
+            self.fan_slider = QSlider(Qt.Orientation.Horizontal, self)
+        else:
+            self.fan_slider = QSlider(Qt.Horizontal, self)
+        self.fan_slider.setRange(0, 100)
+        self.fan_slider.setValue(0)
+        self.fan_slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(255, 255, 255, 0.12);
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00e676, stop:0.5 #00e5ff, stop:1 #ff1744);
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #ffffff;
+                border: 2px solid #00e5ff;
+                width: 16px;
+                margin-top: -5px;
+                margin-bottom: -5px;
+                border-radius: 8px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: #00e5ff;
+                border: 2px solid #ffffff;
+            }
+        """)
+        self.fan_slider.sliderMoved.connect(self.on_fan_slider_moved)
+        self.fan_slider.sliderReleased.connect(self.on_fan_slider_released)
+        self.fan_slider.valueChanged.connect(self.on_fan_slider_value_changed)
+        fan_layout.addWidget(self.fan_slider)
+
+        # Graduated Tick Lines Ruler (0% Silent, 25%, 50%, 75%, 100% Turbo)
+        fan_ticks = self.create_tick_bar([
+            (0, "0% (Silent)"),
+            (25, "25%"),
+            (50, "50%"),
+            (75, "75%"),
+            (100, "100% (Turbo)")
+        ], lambda v: self.set_fan_pct(v), "#00e5ff")
+        fan_layout.addLayout(fan_ticks)
+
+        # Quick Preset Buttons
+        fan_presets = QHBoxLayout()
+        fan_presets.setSpacing(6)
+        btn_fan_silent = self.create_pill_btn("🤫 Silent (0 RPM)", "#00e676", lambda: self.set_fan("silent"))
+        btn_fan_auto = self.create_pill_btn("🔄 Auto (BIOS)", "#00e5ff", lambda: self.set_fan("auto"))
+        btn_fan_turbo = self.create_pill_btn("🌪️ Max Turbo", "#ff1744", lambda: self.set_fan("max"))
+        fan_presets.addWidget(btn_fan_silent)
+        fan_presets.addWidget(btn_fan_auto)
+        fan_presets.addWidget(btn_fan_turbo)
+        fan_layout.addLayout(fan_presets)
+
+        cards_layout.addWidget(fan_card)
 
         # 4. Display Refresh Rate Controller
         display_card = LiquidGlassCard(self)
@@ -483,7 +697,7 @@ class PowerControlWidget(QWidget):
         disp_btns.addWidget(btn_disp_auto)
         disp_btns.addWidget(btn_disp_60)
         disp_layout.addLayout(disp_btns)
-        container_layout.addWidget(display_card)
+        cards_layout.addWidget(display_card)
 
         # 5. Screen Brightness Controller
         bright_card = LiquidGlassCard(self)
@@ -582,7 +796,7 @@ class PowerControlWidget(QWidget):
         bright_presets.addWidget(btn_b100)
         bright_layout.addLayout(bright_presets)
 
-        container_layout.addWidget(bright_card)
+        cards_layout.addWidget(bright_card)
 
         # 6. Networking & Radio Controller (Wi-Fi & Bluetooth)
         radio_card = LiquidGlassCard(self)
@@ -634,9 +848,9 @@ class PowerControlWidget(QWidget):
         self.suggestion_banner.setVisible(False)
         radio_layout.addWidget(self.suggestion_banner)
 
-        container_layout.addWidget(radio_card)
+        cards_layout.addWidget(radio_card)
 
-        # 6. Discrete GPU Cleaner & Sleep Gate
+        # 7. Discrete GPU Cleaner & Sleep Gate
         gpu_card = LiquidGlassCard(self)
         gpu_layout = QVBoxLayout(gpu_card)
         gpu_layout.setContentsMargins(12, 10, 12, 10)
@@ -663,7 +877,10 @@ class PowerControlWidget(QWidget):
         gpu_action_btns.addWidget(self.btn_allow_gpu)
         gpu_layout.addLayout(gpu_action_btns)
 
-        container_layout.addWidget(gpu_card)
+        cards_layout.addWidget(gpu_card)
+
+        self.scroll_area.setWidget(cards_widget)
+        container_layout.addWidget(self.scroll_area)
 
         main_layout.addWidget(self.container)
 
@@ -775,6 +992,16 @@ class PowerControlWidget(QWidget):
 
             action_ac = tray_menu.addAction("🔥 AC Max Unleashed (L10)")
             action_ac.triggered.connect(lambda: self.set_mode("10"))
+
+            tray_menu.addSeparator()
+            action_fan_auto = tray_menu.addAction("🔄 Fan: Auto (BIOS)")
+            action_fan_auto.triggered.connect(lambda: self.set_fan("auto"))
+
+            action_fan_silent = tray_menu.addAction("🤫 Fan: Silent (0 RPM)")
+            action_fan_silent.triggered.connect(lambda: self.set_fan("silent"))
+
+            action_fan_max = tray_menu.addAction("🌪️ Fan: Max Turbo (100%)")
+            action_fan_max.triggered.connect(lambda: self.set_fan("max"))
 
             tray_menu.addSeparator()
             action_clean = tray_menu.addAction("🧹 Clean GPU & Sleep (0W)")
@@ -959,25 +1186,213 @@ class PowerControlWidget(QWidget):
         else:
             self.suggestion_banner.setVisible(False)
 
-        # 6. GPU Apps Scan
+        # 6. GPU Apps Scan (Throttled to avoid GUI thread freezing)
         if gpu_stat == "suspended":
             self.gpu_apps_label.setText("✅ GPU Asleep (0.0W D3cold) · Zero Drain")
             self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
         else:
-            raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
+            self.gpu_scan_ticks = getattr(self, 'gpu_scan_ticks', 0) + 1
+            if self.gpu_scan_ticks % 4 == 1 or not hasattr(self, 'cached_gpu_label'):
+                raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
+                try:
+                    gpu_apps = json.loads(raw_gpu_apps)
+                    if len(gpu_apps) == 0:
+                        self.cached_gpu_label = ("✅ No compute apps on GPU · D3cold Sleep Ready", "color: #00e676; font-size: 11px;")
+                    else:
+                        names = ", ".join([f"{a['name']}({a['pid']})" for a in gpu_apps[:2]])
+                        if len(gpu_apps) > 2:
+                            names += f" +{len(gpu_apps)-2} more"
+                        self.cached_gpu_label = (f"⚠️ {len(gpu_apps)} Apps holding GPU: {names}", "color: #ff9100; font-size: 11px; font-weight: bold;")
+                except Exception:
+                    self.cached_gpu_label = ("GPU Apps: Clean", "color: #00e676; font-size: 11px;")
+            
+            if hasattr(self, 'cached_gpu_label'):
+                text, style = self.cached_gpu_label
+                self.gpu_apps_label.setText(text)
+                self.gpu_apps_label.setStyleSheet(style)
+
+        # 7. Dual Active Fans Telemetry Sync
+        hp_hwmon = None
+        for p in Path("/sys/devices/platform/hp-wmi/hwmon").glob("hwmon*"):
+            if (p / "fan1_input").exists():
+                hp_hwmon = p
+                break
+
+        fan1_rpm = 0
+        fan2_rpm = 0
+        pwm_en = 2
+        if hp_hwmon:
             try:
-                gpu_apps = json.loads(raw_gpu_apps)
-                if len(gpu_apps) == 0:
-                    self.gpu_apps_label.setText("✅ No compute apps on GPU · D3cold Sleep Ready")
-                    self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
-                else:
-                    names = ", ".join([f"{a['name']}({a['pid']})" for a in gpu_apps[:2]])
-                    if len(gpu_apps) > 2:
-                        names += f" +{len(gpu_apps)-2} more"
-                    self.gpu_apps_label.setText(f"⚠️ {len(gpu_apps)} Apps holding GPU: {names}")
-                    self.gpu_apps_label.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
+                fan1_rpm = int((hp_hwmon / "fan1_input").read_text().strip())
             except Exception:
-                self.gpu_apps_label.setText("GPU Apps: Clean")
+                pass
+            try:
+                fan2_rpm = int((hp_hwmon / "fan2_input").read_text().strip())
+            except Exception:
+                pass
+            try:
+                pwm_en = int((hp_hwmon / "pwm1_enable").read_text().strip())
+            except Exception:
+                pass
+
+        fan_override_f = Path("/run/op-fan-override")
+        fan_override = fan_override_f.read_text().strip() if fan_override_f.exists() else None
+
+        prof_f = Path("/sys/firmware/acpi/platform_profile")
+        plat_prof = prof_f.read_text().strip() if prof_f.exists() else "balanced"
+
+        # Update Top Telemetry Strip
+        if hasattr(self, 'fans_tele_val'):
+            self.fans_tele_val.setText(f"{fan1_rpm} | {fan2_rpm} RPM")
+
+        # Update Badges in Fan Card
+        if hasattr(self, 'cpu_fan_badge'):
+            c_rpm_color = "#00e676" if fan1_rpm == 0 else ("#ff9100" if fan1_rpm > 3500 else "#00e5ff")
+            self.cpu_fan_badge.setText(f"CPU Fan: {fan1_rpm} RPM")
+            self.cpu_fan_badge.setStyleSheet(f"background-color: rgba(255, 255, 255, 0.05); color: {c_rpm_color}; border: 1px solid {c_rpm_color}; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;")
+
+        if hasattr(self, 'gpu_fan_badge'):
+            g_rpm_color = "#00e676" if fan2_rpm == 0 else ("#ff9100" if fan2_rpm > 3500 else "#00e5ff")
+            self.gpu_fan_badge.setText(f"GPU Fan: {fan2_rpm} RPM")
+            self.gpu_fan_badge.setStyleSheet(f"background-color: rgba(255, 255, 255, 0.05); color: {g_rpm_color}; border: 1px solid {g_rpm_color}; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;")
+
+        if hasattr(self, 'fan_profile_badge'):
+            self.fan_profile_badge.setText(f"Profile: {plat_prof}")
+
+        # Update Fan Slider and Input if user is not actively editing or dragging
+        if hasattr(self, 'fan_input') and hasattr(self, 'fan_slider'):
+            if not self.fan_input.hasFocus() and not self.fan_slider.isSliderDown() and self.pending_fan_pct is None:
+                if pwm_en == 2 or not fan_override:
+                    self.fan_input.setText("Auto")
+                    self.fan_status_label.setText("· Auto (BIOS Curve)")
+                    self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+                elif fan_override == "silent" or (fan_override == "0" and pwm_en == 1):
+                    self.fan_input.setText("0")
+                    self.fan_slider.blockSignals(True)
+                    self.fan_slider.setValue(0)
+                    self.fan_slider.blockSignals(False)
+                    self.fan_status_label.setText("· Silent (0 RPM)")
+                    self.fan_status_label.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+                elif fan_override in ["max", "turbo"] or pwm_en == 0:
+                    self.fan_input.setText("100")
+                    self.fan_slider.blockSignals(True)
+                    self.fan_slider.setValue(100)
+                    self.fan_slider.blockSignals(False)
+                    self.fan_status_label.setText("· Max Turbo (100%)")
+                    self.fan_status_label.setStyleSheet("color: #ff1744; font-size: 11px; font-weight: bold;")
+                elif fan_override and fan_override.isdigit():
+                    pct = int(fan_override)
+                    self.fan_input.setText(fan_override)
+                    self.fan_slider.blockSignals(True)
+                    self.fan_slider.setValue(pct)
+                    self.fan_slider.blockSignals(False)
+                    self.fan_status_label.setText(f"· Manual ({pct}%)")
+                    self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+
+    def on_fan_input_entered(self):
+        text = self.fan_input.text().strip().lower()
+        if text in ["auto", "a", "bios", "reset"]:
+            self.set_fan("auto")
+        elif text in ["silent", "quiet", "s"]:
+            self.set_fan("silent")
+        elif text in ["max", "turbo", "boost", "m", "t"]:
+            self.set_fan("max")
+        else:
+            num = text.replace("%", "")
+            if num.isdigit():
+                pct = max(0, min(100, int(num)))
+                self.set_fan_pct(pct)
+
+    def on_fan_slider_moved(self, val):
+        self.pending_fan_pct = val
+        if hasattr(self, 'fan_input') and not self.fan_input.hasFocus():
+            self.fan_input.setText(str(val))
+        if hasattr(self, 'fan_status_label'):
+            if val == 0:
+                self.fan_status_label.setText("· Silent (0 RPM)")
+                self.fan_status_label.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+            elif val == 100:
+                self.fan_status_label.setText("· Max Turbo (100%)")
+                self.fan_status_label.setStyleSheet("color: #ff1744; font-size: 11px; font-weight: bold;")
+            else:
+                self.fan_status_label.setText(f"· Manual ({val}%)")
+                self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+        self.fan_debounce_timer.start(120)
+
+    def on_fan_slider_released(self):
+        self.fan_debounce_timer.stop()
+        self.apply_fan_slider_value()
+
+    def on_fan_slider_value_changed(self, val):
+        if not self.fan_slider.isSliderDown():
+            self.pending_fan_pct = val
+            self.apply_fan_slider_value()
+
+    def apply_fan_slider_value(self):
+        if self.pending_fan_pct is None:
+            self.pending_fan_pct = self.fan_slider.value()
+        val = max(0, min(100, int(self.pending_fan_pct)))
+        self.pending_fan_pct = None
+        self.execute_fan_async("set", str(val))
+        if hasattr(self, 'fan_input') and not self.fan_input.hasFocus():
+            self.fan_input.setText(str(val))
+        if hasattr(self, 'fan_status_label'):
+            if val == 0:
+                self.fan_status_label.setText("· Silent (0 RPM)")
+                self.fan_status_label.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+            elif val == 100:
+                self.fan_status_label.setText("· Max Turbo (100%)")
+                self.fan_status_label.setStyleSheet("color: #ff1744; font-size: 11px; font-weight: bold;")
+            else:
+                self.fan_status_label.setText(f"· Manual ({val}%)")
+                self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+
+    def set_fan_pct(self, pct):
+        pct = max(0, min(100, int(pct)))
+        if hasattr(self, 'fan_slider'):
+            self.fan_slider.blockSignals(True)
+            self.fan_slider.setValue(pct)
+            self.fan_slider.blockSignals(False)
+        self.pending_fan_pct = pct
+        self.apply_fan_slider_value()
+
+    def execute_fan_async(self, *args):
+        cmd = ["sudo", "-n", str(POWER_TUNE), "fan"] + list(args)
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    def set_fan(self, mode):
+        self.pending_fan_pct = None
+        self.fan_debounce_timer.stop()
+        self.execute_fan_async(mode)
+        if mode == "auto":
+            if hasattr(self, 'fan_input') and not self.fan_input.hasFocus():
+                self.fan_input.setText("Auto")
+            if hasattr(self, 'fan_status_label'):
+                self.fan_status_label.setText("· Auto (BIOS Curve)")
+                self.fan_status_label.setStyleSheet("color: #00e5ff; font-size: 11px; font-weight: bold;")
+        elif mode == "silent":
+            if hasattr(self, 'fan_slider'):
+                self.fan_slider.blockSignals(True)
+                self.fan_slider.setValue(0)
+                self.fan_slider.blockSignals(False)
+            if hasattr(self, 'fan_input') and not self.fan_input.hasFocus():
+                self.fan_input.setText("0")
+            if hasattr(self, 'fan_status_label'):
+                self.fan_status_label.setText("· Silent (0 RPM)")
+                self.fan_status_label.setStyleSheet("color: #00e676; font-size: 11px; font-weight: bold;")
+        elif mode in ["max", "turbo"]:
+            if hasattr(self, 'fan_slider'):
+                self.fan_slider.blockSignals(True)
+                self.fan_slider.setValue(100)
+                self.fan_slider.blockSignals(False)
+            if hasattr(self, 'fan_input') and not self.fan_input.hasFocus():
+                self.fan_input.setText("100")
+            if hasattr(self, 'fan_status_label'):
+                self.fan_status_label.setText("· Max Turbo (100%)")
+                self.fan_status_label.setStyleSheet("color: #ff1744; font-size: 11px; font-weight: bold;")
 
     def on_dial_input_entered(self):
         text = self.dial_input.text().strip()

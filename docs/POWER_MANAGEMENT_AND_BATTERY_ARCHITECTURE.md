@@ -99,6 +99,65 @@ The NVIDIA RTX 2050 Mobile is wired via PCIe `0000:01:00.0`. When active, its id
 
 ---
 
+## 🌪️ Dual Active Fan Architecture & HP Victus EC Kernel Patch
+
+### 1. Hardware Overview & Upstream Kernel Gap
+The HP Victus 15 (`Victus by HP Gaming Laptop 15-fb1xxx`, AMD Ryzen 5 7535HS + NVIDIA RTX 2050 Mobile) possesses two high-airflow centrifugal fans:
+- **Fan 1 (Channel 0)**: AMD CPU Cooling Fan (`fan1_input`, `pwm1`).
+- **Fan 2 (Channel 1)**: NVIDIA GPU Cooling Fan (`fan2_input`, `pwm2`).
+
+Under upstream Linux kernels (including Linux 6.18.55-1-lts), `hp-wmi.c` checks a hardcoded DMI board name whitelist (`hp_wmi_feature_boards[]`). While older Victus boards (`8BD4`, `8BD5`, `8C99`, `8C9C`) were present, the 2024 Victus 15 board ID **`8C30`** was omitted. Consequently:
+- `active_board_params` remained `NULL`.
+- ACPI platform profile (`/sys/firmware/acpi/platform_profile`) was not registered.
+- Dual fan PWM and RPM telemetry hwmon sysfs nodes were completely withheld by the driver.
+
+### 2. Stage 1 Kernel Module Patch (`drivers/hp-wmi-patch/`)
+We developed an out-of-tree patch for `hp-wmi.c`:
+```c
+#ifndef ACPI_AC_CLASS
+#define ACPI_AC_CLASS "ac_adapter"
+#endif
+...
+{
+    .matches = { DMI_MATCH(DMI_BOARD_NAME, "8C30") },
+    .driver_data = (void *)&victus_s_board_params,
+},
+```
+- Compiled cleanly against `linux-lts-headers 6.18.55-1`.
+- Installed to `/usr/lib/modules/$(uname -r)/updates/hp-wmi.ko.zst` and bound with `depmod -a`.
+- The `updates/` directory takes precedence over upstream kernel modules.
+
+### 3. Unlocked Sysfs Endpoints & Hardware Control
+- `/sys/devices/platform/hp-wmi/hwmon/hwmon*/fan1_input` — CPU Fan RPM (0 to 5200+ RPM)
+- `/sys/devices/platform/hp-wmi/hwmon/hwmon*/fan2_input` — GPU Fan RPM (0 to 5500+ RPM)
+- `/sys/devices/platform/hp-wmi/hwmon/hwmon*/pwm1` — CPU Fan Manual PWM (0–255)
+- `/sys/devices/platform/hp-wmi/hwmon/hwmon*/pwm2` — GPU Fan Manual PWM (0–255)
+- `/sys/devices/platform/hp-wmi/hwmon/hwmon*/pwm1_enable`:
+  - `0` = Max Turbo Boost (Full RPM override)
+  - `1` = Manual PWM Control (User-specified speed via `pwm1` / `pwm2`)
+  - `2` = Smart Auto BIOS Curve (Autonomous EC thermal management)
+- `/sys/firmware/acpi/platform_profile` — `low-power`, `balanced`, `performance`.
+- **EC Watchdog Keep-Alive**: The kernel module implements an internal 1.0s periodic worker (`fan_pwm_work`) that keeps re-asserting the PWM value to prevent the HP EC hardware watchdog timer from resetting to BIOS auto curve.
+
+### 4. Userland Integration (GUI, TUI, CLI)
+- **Liquid-Glass Widget GUI (`orchestrator/power_widget.py`)**:
+  - Live dual fan badges: `[ CPU Fan: <rpm> RPM ]` and `[ GPU Fan: <rpm> RPM ]`.
+  - Mode input (`Auto`, `Silent`, `Max`, `0..100%`) with status label.
+  - Interactive slider (0–100%) with graduated tick ruler notches.
+  - Quick preset pills: `[ 🤫 Silent (0 RPM) ]`, `[ 🔄 Auto (BIOS) ]`, `[ 🌪️ Max Turbo ]`.
+  - System Tray menu fan toggle actions.
+- **Interactive Terminal Dashboard (`orchestrator/power_tui.py`)**:
+  - Real-time dual fan RPM & ACPI profile display box.
+  - `[F]` hotkey to cycle Fan Mode: Auto -> Max -> Silent.
+- **Master CLI (`power_tune.sh fan` / `op fan`)**:
+  - `op fan status` — Live JSON telemetry.
+  - `op fan auto` — Restores BIOS curve.
+  - `op fan silent` — Sets 0 RPM (low-power).
+  - `op fan max` — Unlocks 100% Turbo Boost.
+  - `op fan <0..100>` — Sets specific manual percentage.
+
+---
+
 ## 🚀 Service Integration & Autostart
 
 The widget runs under systemd user supervision:

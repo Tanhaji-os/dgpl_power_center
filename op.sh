@@ -58,6 +58,7 @@ show_help() {
     echo -e "  ${GREEN}op power status${NC}           Show live power dial, battery wattage, EPP & runtime status\n"
 
     echo -e "${BOLD}Hardware Peripherals & GPU Gate:${NC}"
+    echo -e "  ${GREEN}op fan [status|auto|silent|max|0..100]${NC} Dual active fan control (Auto BIOS curve, Silent, Turbo 100%)"
     echo -e "  ${GREEN}op refresh [auto|60|40]${NC}   Manage display refresh rate (Auto: 40Hz <=80% Bat, or Force 60/40)"
     echo -e "  ${GREEN}op wifi [auto|on|off]${NC}     Manage Wi-Fi 802.11 power saving mode"
     echo -e "  ${GREEN}op wifi-radio [on|off]${NC}   Turn Wi-Fi hardware radio ON/OFF (Save ~1.0W when offline)"
@@ -147,6 +148,10 @@ case "$COMMAND" in
     gpu)
         shift || true
         bash "${ORCH_DIR}/power_tune.sh" gpu "$@"
+        ;;
+    fan)
+        shift || true
+        bash "${ORCH_DIR}/power_tune.sh" fan "$@"
         ;;
     tui)
         python3 "${ORCH_DIR}/power_tui.py"
