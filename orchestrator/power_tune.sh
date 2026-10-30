@@ -410,17 +410,22 @@ handle_gpu_action() {
     case "$action" in
         list)
             python3 -c '
-import subprocess, json
+import subprocess, json, os
 
 def get_gpu_processes():
     procs = []
+    SYSTEM_NAMES = {"kwin_wayland", "kwin", "Xorg", "Xwayland", "sddm", "systemd"}
+
     try:
         out = subprocess.check_output(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"], text=True)
         for line in out.strip().split("\n"):
             if not line: continue
             parts = [p.strip() for p in line.split(",")]
             if len(parts) >= 3:
-                procs.append({"pid": int(parts[0]), "name": parts[1], "mem": parts[2], "type": "compute"})
+                pname = os.path.basename(parts[1])
+                if pname not in SYSTEM_NAMES and not any(s in pname for s in SYSTEM_NAMES):
+                    display_name = "Mission Center" if "missioncenter" in pname else pname
+                    procs.append({"pid": int(parts[0]), "name": display_name, "raw_name": pname, "mem": parts[2], "type": "compute"})
     except Exception:
         pass
     
@@ -431,21 +436,22 @@ def get_gpu_processes():
                 pid = int(pid_str)
                 if not any(p["pid"] == pid for p in procs):
                     name = subprocess.check_output(f"ps -p {pid} -o comm= 2>/dev/null", shell=True, text=True).strip()
-                    procs.append({"pid": pid, "name": name, "mem": "N/A", "type": "device_handle"})
+                    if name and name not in SYSTEM_NAMES and not any(s in name for s in SYSTEM_NAMES):
+                        display_name = "Mission Center" if "missioncenter" in name else name
+                        procs.append({"pid": pid, "name": display_name, "raw_name": name, "mem": "N/A", "type": "device_handle"})
             except Exception:
                 pass
     except Exception:
         pass
     
-    SYSTEM_NAMES = {"kwin_wayland", "kwin", "Xorg", "Xwayland", "sddm", "systemd"}
-    filtered = [p for p in procs if p["name"] not in SYSTEM_NAMES and not any(s in p["name"] for s in SYSTEM_NAMES)]
-    return filtered
+    return procs
 
 print(json.dumps(get_gpu_processes()))
 '
             ;;
         clean)
             echo -e "${YELLOW}🧹 Scanning & Cleaning non-system GPU processes...${NC}"
+            # 1. Stop AI/LLM containers
             for c in lfm3-openai-api spark-cuda-server ollama; do
                 if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${c}$"; then
                     echo "  → Stopping Docker container ${c}..."
@@ -453,11 +459,34 @@ print(json.dumps(get_gpu_processes()))
                 fi
             done
 
+            # 2. Terminate Flatpak missioncenter completely if running
+            if pgrep -f "missioncenter" >/dev/null 2>&1; then
+                echo "  → Terminating Mission Center Flatpak suite..."
+                flatpak kill io.missioncenter.MissionCenter 2>/dev/null || true
+                pkill -9 -f "missioncenter" 2>/dev/null || true
+            fi
+
+            # 3. Handle targeted PIDs
             local pids=("$@")
             if [[ ${#pids[@]} -gt 0 ]]; then
                 for p in "${pids[@]}"; do
-                    if [[ "$p" =~ ^[0-9]+$ ]]; then
-                        echo "  → Terminating PID $p..."
+                    if [[ "$p" =~ ^[0-9]+$ ]] && [[ -d "/proc/$p" ]]; then
+                        local comm
+                        comm=$(ps -p "$p" -o comm= 2>/dev/null || echo "")
+                        # NEVER kill system display server components (Xorg, kwin, sddm)
+                        if [[ "$comm" == "Xorg" || "$comm" == "Xwayland" || "$comm" == "kwin_wayland" || "$comm" == "kwin" || "$comm" == "sddm" ]]; then
+                            continue
+                        fi
+                        if [[ "$comm" =~ missioncenter ]] || grep -q "missioncenter" "/proc/$p/cmdline" 2>/dev/null; then
+                            flatpak kill io.missioncenter.MissionCenter 2>/dev/null || true
+                            pkill -9 -f "missioncenter" 2>/dev/null || true
+                        fi
+                        echo "  → Terminating PID $p ($comm)..."
+                        local pgid
+                        pgid=$(ps -p "$p" -o pgid= 2>/dev/null | tr -d ' ' || echo "")
+                        if [[ -n "$pgid" && "$pgid" != "1" && "$pgid" != "0" ]]; then
+                            kill -9 -"$pgid" 2>/dev/null || true
+                        fi
                         kill -9 "$p" 2>/dev/null || true
                     fi
                 done
@@ -466,10 +495,16 @@ print(json.dumps(get_gpu_processes()))
                     for pid in $(fuser "$dev" 2>/dev/null || true); do
                         local comm
                         comm=$(ps -p "$pid" -o comm= 2>/dev/null || echo "")
-                        if [[ "$comm" != "kwin_wayland" && "$comm" != "Xorg" && "$comm" != "Xwayland" && "$comm" != "sddm" && -n "$comm" ]]; then
-                            echo "  → Killing GPU process ${comm} (PID: ${pid})..."
-                            kill -9 "$pid" 2>/dev/null || true
+                        # NEVER kill system display server components (Xorg, kwin, sddm)
+                        if [[ "$comm" == "Xorg" || "$comm" == "Xwayland" || "$comm" == "kwin_wayland" || "$comm" == "kwin" || "$comm" == "sddm" || -z "$comm" ]]; then
+                            continue
                         fi
+                        if [[ "$comm" =~ missioncenter ]]; then
+                            flatpak kill io.missioncenter.MissionCenter 2>/dev/null || true
+                            pkill -9 -f "missioncenter" 2>/dev/null || true
+                        fi
+                        echo "  → Killing GPU process ${comm} (PID: ${pid})..."
+                        kill -9 "$pid" 2>/dev/null || true
                     done
                 done
             fi

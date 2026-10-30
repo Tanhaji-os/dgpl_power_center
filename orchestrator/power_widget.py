@@ -631,20 +631,24 @@ class PowerControlWidget(QWidget):
             self.suggestion_banner.setVisible(False)
 
         # 6. GPU Apps Scan
-        raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
-        try:
-            gpu_apps = json.loads(raw_gpu_apps)
-            if len(gpu_apps) == 0:
-                self.gpu_apps_label.setText("✅ No compute apps on GPU · D3cold Sleep Ready")
-                self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
-            else:
-                names = ", ".join([f"{a['name']}({a['pid']})" for a in gpu_apps[:2]])
-                if len(gpu_apps) > 2:
-                    names += f" +{len(gpu_apps)-2} more"
-                self.gpu_apps_label.setText(f"⚠️ {len(gpu_apps)} Apps holding GPU: {names}")
-                self.gpu_apps_label.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
-        except Exception:
-            self.gpu_apps_label.setText("GPU Apps: Clean")
+        if gpu_stat == "suspended":
+            self.gpu_apps_label.setText("✅ GPU Asleep (0.0W D3cold) · Zero Drain")
+            self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
+        else:
+            raw_gpu_apps = run_cmd(["sudo", "-n", str(POWER_TUNE), "gpu", "list"])
+            try:
+                gpu_apps = json.loads(raw_gpu_apps)
+                if len(gpu_apps) == 0:
+                    self.gpu_apps_label.setText("✅ No compute apps on GPU · D3cold Sleep Ready")
+                    self.gpu_apps_label.setStyleSheet("color: #00e676; font-size: 11px;")
+                else:
+                    names = ", ".join([f"{a['name']}({a['pid']})" for a in gpu_apps[:2]])
+                    if len(gpu_apps) > 2:
+                        names += f" +{len(gpu_apps)-2} more"
+                    self.gpu_apps_label.setText(f"⚠️ {len(gpu_apps)} Apps holding GPU: {names}")
+                    self.gpu_apps_label.setStyleSheet("color: #ff9100; font-size: 11px; font-weight: bold;")
+            except Exception:
+                self.gpu_apps_label.setText("GPU Apps: Clean")
 
     def on_slider_change(self, val):
         self.dial_level_label.setText(f"Level {val}")
@@ -702,7 +706,8 @@ class PowerControlWidget(QWidget):
             if reply != (QMessageBox.StandardButton.Yes if QT_VERSION == 6 else QMessageBox.Yes):
                 return
 
-        run_sudo_tune("gpu", "clean")
+        pids = [str(a['pid']) for a in gpu_apps]
+        run_sudo_tune("gpu", "clean", *pids)
         self.update_telemetry()
 
     def on_allow_gpu_clicked(self):
@@ -710,6 +715,12 @@ class PowerControlWidget(QWidget):
         self.update_telemetry()
 
 def main():
+    import signal
+    try:
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    except Exception:
+        pass
+
     app = QApplication(sys.argv)
     app.setApplicationName("op-power-widget")
     app.setDesktopFileName("op-power-widget.desktop")
