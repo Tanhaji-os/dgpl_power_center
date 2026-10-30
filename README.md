@@ -208,18 +208,27 @@ For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal
 op
 op menu
 
-# 2. Fast Sleep & Hibernation
+# 2. Liquid-Glass GUI & Terminal TUI
+op widget      # Launch/toggle floating Liquid-Glass Power Control Center & Tray Icon
+op tui         # Launch interactive curses Terminal Power Dashboard
+
+# 3. Fast Sleep & Hibernation
 op sleep       # Mac-style instant sleep (<0.5s wake via lid/key, ~0.1W)
 op hibernate   # Windows-style 0W zero-drain NVMe swap hibernation (~2.5s resume)
 op hybrid      # Hybrid sleep (RAM instant wake + NVMe swap safety backup)
 op boot-stats  # View bootloader, kernel, initrd & userspace startup timings
 
-# 3. Precision Power Dial & Thermals
+# 4. Precision Power Dial & Hardware Knobs
 op power 1..10 # 1=Ultra-Eco <3W → 10=Max Unleashed 45W
 op power auto  # Adaptive battery curve (16-30%=Level 3, 31-80%=Level 5, >80%=Level 6)
+op refresh     # Display refresh rate: auto, 60, or 40
+op wifi        # Wi-Fi 802.11 power saving: auto, on, off
+op wifi-radio  # Hardware Wi-Fi RF radio: on, off
+op bt          # Bluetooth radio: on, off, toggle
+op gpu clean   # Terminate GPU compute apps to engage 0.0W D3cold sleep
 op temp        # Live CPU, GPU, NVMe, DDR5 & Wi-Fi thermals
 
-# 4. Local LLM Engines & Agents
+# 5. Local LLM Engines & Agents
 op start spark # Launch Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
 op web         # Open Hermes Web UI in browser
 op cli         # Launch terminal agent CLI
@@ -232,6 +241,7 @@ op stop        # Stop all containers & reclaim 100% VRAM + RAM
 
 | Document | Description |
 |---|---|
+| [`docs/POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md`](docs/POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md) | 🔋 Comprehensive battery optimization, 1–10 dial, refresh rate, and GPU D3cold architecture |
 | [`docs/SYSTEM_OPTIMIZATION.md`](docs/SYSTEM_OPTIMIZATION.md) | 🧠 Comprehensive workstation tuning reference with research-validated rationale |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Hardware topology & memory layout |
 | [`docs/VRAM_MANAGEMENT_POSTMORTEM.md`](docs/VRAM_MANAGEMENT_POSTMORTEM.md) | 4GB VRAM allocation analysis & post-mortem |
