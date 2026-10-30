@@ -29,8 +29,12 @@ try:
         QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
         QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
     )
-    from PyQt6.QtCore import Qt, QTimer, QPoint
+    from PyQt6.QtCore import Qt, QTimer, QPoint, QObject, pyqtSignal, pyqtSlot, pyqtProperty
     from PyQt6.QtGui import QIcon, QColor, QFont, QCursor, QPixmap, QPainter, QBrush, QPen
+    try:
+        from PyQt6.QtDBus import QDBusConnection, QDBusInterface
+    except ImportError:
+        QDBusConnection = None
     QT_VERSION = 6
 except ImportError:
     from PyQt5.QtWidgets import (
@@ -38,8 +42,12 @@ except ImportError:
         QPushButton, QLabel, QVBoxLayout, QHBoxLayout, QFrame,
         QMessageBox, QGraphicsDropShadowEffect, QScrollArea, QSizePolicy
     )
-    from PyQt5.QtCore import Qt, QTimer, QPoint
+    from PyQt5.QtCore import Qt, QTimer, QPoint, QObject, pyqtSignal, pyqtSlot, pyqtProperty
     from PyQt5.QtGui import QIcon, QColor, QFont, QCursor, QPixmap, QPainter, QBrush, QPen
+    try:
+        from PyQt5.QtDBus import QDBusConnection, QDBusInterface
+    except ImportError:
+        QDBusConnection = None
     QT_VERSION = 5
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -82,15 +90,13 @@ class PowerControlWidget(QWidget):
         if QT_VERSION == 6:
             self.setWindowFlags(
                 Qt.WindowType.FramelessWindowHint |
-                Qt.WindowType.WindowStaysOnTopHint |
-                Qt.WindowType.Tool
+                Qt.WindowType.WindowStaysOnTopHint
             )
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         else:
             self.setWindowFlags(
                 Qt.FramelessWindowHint |
-                Qt.WindowStaysOnTopHint |
-                Qt.Tool
+                Qt.WindowStaysOnTopHint
             )
             self.setAttribute(Qt.WA_TranslucentBackground)
 
@@ -118,9 +124,9 @@ class PowerControlWidget(QWidget):
         screen = QApplication.primaryScreen()
         if screen:
             geo = screen.availableGeometry()
-            # Position near bottom right (above taskbar)
-            x = geo.right() - self.width() - 24
-            y = geo.bottom() - self.height() - 48
+            # Position at top right directly underneath the KDE top panel
+            x = geo.right() - self.width() - 20
+            y = geo.top() + 42
             self.move(x, y)
 
     def init_ui(self):
@@ -434,75 +440,78 @@ class PowerControlWidget(QWidget):
         return btn
 
     def init_tray(self):
-        self.tray_icon = QSystemTrayIcon(self)
-        self.tray_icon.setIcon(self.create_dynamic_tray_icon(100, True))
-        self.tray_icon.setToolTip("👑 OP Power Control Center")
+        try:
+            self.tray_icon = QSystemTrayIcon(self)
+            self.tray_icon.setIcon(self.get_theme_tray_icon(100, True))
+            self.tray_icon.setToolTip("👑 OP Power Control Center")
 
-        tray_menu = QMenu()
-        tray_menu.setStyleSheet("""
-            QMenu {
-                background-color: #12141f;
-                color: #ffffff;
-                border: 1px solid #00e5ff;
-                border-radius: 8px;
-                padding: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #00e5ff;
-                color: #000000;
-                font-weight: bold;
-                border-radius: 4px;
-            }
-        """)
+            tray_menu = QMenu()
+            tray_menu.setStyleSheet("""
+                QMenu {
+                    background-color: #12141f;
+                    color: #ffffff;
+                    border: 1px solid #00e5ff;
+                    border-radius: 8px;
+                    padding: 4px;
+                }
+                QMenu::item:selected {
+                    background-color: #00e5ff;
+                    color: #000000;
+                    font-weight: bold;
+                    border-radius: 4px;
+                }
+            """)
 
-        action_show = tray_menu.addAction("👑 Open Power Control")
-        action_show.triggered.connect(self.toggle_window)
+            action_show = tray_menu.addAction("👑 Open Power Control")
+            action_show.triggered.connect(self.toggle_window)
 
-        tray_menu.addSeparator()
-        action_ultra = tray_menu.addAction("⚡ Ultra-Saving Mode")
-        action_ultra.triggered.connect(lambda: self.set_mode("ultra"))
+            tray_menu.addSeparator()
+            action_ultra = tray_menu.addAction("⚡ Ultra-Saving Mode")
+            action_ultra.triggered.connect(lambda: self.set_mode("ultra"))
 
-        action_eco = tray_menu.addAction("🍃 Balanced Eco (L5)")
-        action_eco.triggered.connect(lambda: self.set_mode("5"))
+            action_eco = tray_menu.addAction("🍃 Balanced Eco (L5)")
+            action_eco.triggered.connect(lambda: self.set_mode("5"))
 
-        action_auto = tray_menu.addAction("🔄 Dynamic Auto Profile")
-        action_auto.triggered.connect(lambda: self.set_mode("auto"))
+            action_auto = tray_menu.addAction("🔄 Dynamic Auto Profile")
+            action_auto.triggered.connect(lambda: self.set_mode("auto"))
 
-        action_ac = tray_menu.addAction("🔥 AC Max Unleashed (L10)")
-        action_ac.triggered.connect(lambda: self.set_mode("10"))
+            action_ac = tray_menu.addAction("🔥 AC Max Unleashed (L10)")
+            action_ac.triggered.connect(lambda: self.set_mode("10"))
 
-        tray_menu.addSeparator()
-        action_clean = tray_menu.addAction("🧹 Clean GPU & Sleep (0W)")
-        action_clean.triggered.connect(self.on_clean_gpu_clicked)
+            tray_menu.addSeparator()
+            action_clean = tray_menu.addAction("🧹 Clean GPU & Sleep (0W)")
+            action_clean.triggered.connect(self.on_clean_gpu_clicked)
 
-        tray_menu.addSeparator()
-        action_quit = tray_menu.addAction("✕ Quit Widget")
-        action_quit.triggered.connect(QApplication.instance().quit)
+            tray_menu.addSeparator()
+            action_quit = tray_menu.addAction("✕ Quit Widget")
+            action_quit.triggered.connect(QApplication.instance().quit)
 
-        self.tray_icon.setContextMenu(tray_menu)
-        self.tray_icon.activated.connect(self.on_tray_activated)
-        self.tray_icon.show()
+            self.tray_icon.setContextMenu(tray_menu)
+            self.tray_icon.activated.connect(self.on_tray_activated)
+            self.tray_icon.show()
+        except Exception:
+            pass
 
-    def create_dynamic_tray_icon(self, pct, is_ac):
-        pixmap = QPixmap(32, 32)
-        pixmap.fill(QColor(0, 0, 0, 0))
-
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing if QT_VERSION == 6 else QPainter.Antialiasing)
-
-        color = QColor(0, 230, 118) if is_ac else (QColor(0, 229, 255) if pct > 30 else QColor(255, 23, 68))
-        painter.setPen(QPen(color, 2))
-        painter.setBrush(QBrush(QColor(18, 20, 31, 220)))
-        painter.drawRoundedRect(2, 2, 28, 28, 8, 8)
-
-        painter.setPen(QColor(255, 255, 255))
-        font = QFont("Sans Serif", 8, QFont.Weight.Bold if QT_VERSION == 6 else QFont.Bold)
-        painter.setFont(font)
-        text = "AC" if is_ac else f"{pct}"
-        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter if QT_VERSION == 6 else Qt.AlignCenter, text)
-        painter.end()
-
-        return QIcon(pixmap)
+    def get_theme_tray_icon(self, pct, is_ac):
+        if is_ac:
+            icon = QIcon.fromTheme("preferences-system-power-management")
+            if not icon.isNull():
+                return icon
+            return QIcon.fromTheme("battery-charging")
+        else:
+            if pct > 80:
+                icon = QIcon.fromTheme("battery-100")
+            elif pct > 60:
+                icon = QIcon.fromTheme("battery-080")
+            elif pct > 40:
+                icon = QIcon.fromTheme("battery-060")
+            elif pct > 20:
+                icon = QIcon.fromTheme("battery-040")
+            else:
+                icon = QIcon.fromTheme("battery-caution")
+            if not icon.isNull():
+                return icon
+            return QIcon.fromTheme("battery")
 
     def on_tray_activated(self, reason):
         if reason == (QSystemTrayIcon.ActivationReason.Trigger if QT_VERSION == 6 else QSystemTrayIcon.Trigger):
@@ -515,7 +524,6 @@ class PowerControlWidget(QWidget):
             self.center_on_screen()
             self.show()
             self.raise_()
-            self.activateWindow()
             self.update_telemetry()
 
     def init_timer(self):
@@ -555,7 +563,10 @@ class PowerControlWidget(QWidget):
             self.power_src_badge.setStyleSheet("background-color: rgba(255, 145, 0, 0.15); color: #ff9100; border: 1px solid #ff9100; border-radius: 10px; padding: 3px 8px; font-size: 11px; font-weight: bold;")
             self.bat_val.setText(f"{bat_cap}% · {p_watts}")
 
-        self.tray_icon.setIcon(self.create_dynamic_tray_icon(bat_cap, ac_online))
+        if hasattr(self, 'tray_icon') and self.tray_icon:
+            self.tray_icon.setIcon(self.get_theme_tray_icon(bat_cap, ac_online))
+            p_text = "AC Connected" if ac_online else f"Discharging ({p_watts})"
+            self.tray_icon.setToolTip(f"👑 OP Power Control Center\nBattery: {bat_cap}% · {p_text}\nClick to toggle controls")
 
         # 2. CPU Telemetry
         cpu_temp = "N/A"
@@ -700,14 +711,35 @@ class PowerControlWidget(QWidget):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("op-power-widget")
+    app.setDesktopFileName("op-power-widget.desktop")
     app.setQuitOnLastWindowClosed(False)
 
+    # Single-instance enforcement: kill existing instance if running
+    pid_file = Path(f"/run/user/{os.getuid()}/op-power-widget.pid")
+    if pid_file.exists():
+        try:
+            old_pid = int(pid_file.read_text().strip())
+            if old_pid != os.getpid() and Path(f"/proc/{old_pid}").exists():
+                import signal
+                os.kill(old_pid, signal.SIGTERM)
+        except Exception:
+            pass
+    try:
+        pid_file.write_text(str(os.getpid()))
+    except Exception:
+        pass
+
     widget = PowerControlWidget()
-    # Initially hidden in system tray (click tray to toggle)
-    if "--show" in sys.argv:
+
+    # If --minimized or -m is passed (e.g. at system login/autostart), stay in tray
+    # Otherwise, show the Liquid-Glass Control Center immediately
+    if "--minimized" not in sys.argv and "-m" not in sys.argv:
         widget.show()
+        widget.raise_()
 
     sys.exit(app.exec() if QT_VERSION == 6 else app.exec_())
 
 if __name__ == "__main__":
     main()
+
