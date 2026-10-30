@@ -71,3 +71,28 @@
 - **Dual Fan Manual PWM**: Successfully spun fans up to 2600 RPM manually and returned to silent 0 RPM / auto curve.
 - **Real-Time Telemetry**: Validated live telemetry reporting (e.g. CPU Fan 1000 RPM, GPU Fan 1900 RPM) during compilation.
 - **GUI Alignment**: Verified through live desktop screenshot that widget displays all components with zero visual clipping.
+
+### 4. Mistakes, Failure Modes & Hardening Invariants
+1. **High-Frequency Slider Event Loop Blocking**:
+   - *Failure*: Connecting `valueChanged` on a 0–100 continuous slider directly to `set_fan_pct()` fired on every integer change. Each step ran a synchronous `sudo power_tune.sh` process which ran `update_telemetry()` running `nvidia-smi` and `fuser`. This blocked the Qt main thread for 2–3s per pixel moved, freezing the slider at 1%.
+   - *Resolution*: Decoupled dragging from execution. `sliderMoved` updates visual UI labels instantly at 60 FPS. A 120ms single-shot `QTimer` (`fan_debounce_timer`) and `sliderReleased` fire hardware execution once. Execution transitioned from `subprocess.run()` to non-blocking asynchronous `subprocess.Popen(..., stdout=subprocess.DEVNULL)`.
+2. **Missing Out-of-Tree Kernel Macro (`ACPI_AC_CLASS`)**:
+   - *Failure*: Compiling out-of-tree `hp-wmi.c` against `linux-lts-headers` failed with `'ACPI_AC_CLASS' undeclared` because modern kernel trees define this macro in private driver headers (`acpi/ac.c`) rather than public headers (`linux/acpi.h`).
+   - *Resolution*: Injected `#ifndef ACPI_AC_CLASS \n #define ACPI_AC_CLASS "ac_adapter" \n #endif` into the patch header.
+3. **Module Symbol Dependency on Insertion**:
+   - *Failure*: Direct `insmod hp-wmi.ko` failed with `Unknown symbol in module` because helper kernel modules (`sparse-keymap`, `wmi`) were not yet loaded.
+   - *Resolution*: Always run `depmod -a` and use `modprobe hp_wmi` instead of raw `insmod`, or ensure dependencies are loaded (`modprobe sparse-keymap`).
+4. **HP EC Safety Watchdog Reset**:
+   - *Failure*: Manual fan PWM mode can revert to BIOS curve after 90–120 seconds if the embedded controller safety watchdog timer expires without seeing updates.
+   - *Resolution*: Verified that `hp-wmi` kernel driver incorporates a 90-second delayed workqueue (`fan_pwm_work`) that periodically refreshes PWM registers to keep manual control alive.
+
+### 5. Upstream Linux Kernel Contribution Preparation
+- **Target Subsystem**: `platform/x86` (`drivers/platform/x86/hp/hp-wmi.c`)
+- **Maintainers**: Hans de Goede <hdegoede@redhat.com>, Ilpo Järvinen <ilpo.jarvinen@linux.intel.com>
+- **Mailing Lists**: `platform-driver-x86@vger.kernel.org`, `linux-kernel@vger.kernel.org`
+- **Deliverables**:
+  - Clean patch: [`drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch`](file:///save_data/projects/op_llm_run/drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch)
+  - Detailed submission runbook: [`docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md`](file:///save_data/projects/op_llm_run/docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md)
+
+---
+*© 2026 Durbhasi Gurukulam Private Limited (DGPL). All rights reserved.*

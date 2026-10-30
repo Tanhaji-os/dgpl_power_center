@@ -165,3 +165,14 @@ The widget runs under systemd user supervision:
 - Autostart: Enabled on login (`systemctl --user enable op-power-widget.service`)
 - Polling: 2.5s asynchronous telemetry timer
 - Instant Toggle: `op widget` or tray icon click invokes StatusNotifierItem activate action.
+
+---
+
+## 🤝 Upstream Contribution & Community Impact
+
+This research identified an upstream driver omission affecting the entire HP Victus 15 2024 laptop line (DMI Board `8C30`). 
+- **Upstream Patch**: [`drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch`](file:///save_data/projects/op_llm_run/drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch)
+- **Contribution Runbook**: [`docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md`](file:///save_data/projects/op_llm_run/docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md)
+
+---
+*© 2026 Durbhasi Gurukulam Private Limited (DGPL). All rights reserved.*

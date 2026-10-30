@@ -52,7 +52,15 @@ op_llm_run/
 ├── benchmarks/
 │   ├── benchmark_spark.py         # Automated inference benchmarking tool
 │   └── *.json                     # Verified benchmark results (Spark, Gemma 4, DGPL)
+├── drivers/
+│   └── hp-wmi-patch/              # 🌪️ Out-of-tree HP WMI Dual Fan & ACPI Profile driver
+│       ├── hp-wmi.c               # Patched driver adding Victus Board 8C30 whitelist
+│       ├── Makefile               # Kernel build script with updates/ target
+│       ├── 0001-platform-x86-*.patch # Upstream-ready kernel patch
+│       └── README.md              # Driver compilation & sysfs guide
 └── docs/
+    ├── POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md # 🔋 Full hardware power & battery guide
+    ├── UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md        # 🐧 Kernel upstream submission runbook
     ├── SYSTEM_OPTIMIZATION.md     # 🧠 Comprehensive workstation tuning reference
     ├── ARCHITECTURE.md            # Hardware topology & memory layout
     ├── VRAM_MANAGEMENT_POSTMORTEM.md # 4GB VRAM allocation analysis & post-mortem
