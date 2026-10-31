@@ -63,7 +63,10 @@ enum Commands {
     /// Launch interactive terminal dashboard (TUI)
     Tui,
 
-    /// Launch Liquid-Glass Control Center GUI widget
+    /// Launch native KDE StatusNotifierItem tray daemon (<3MB RAM)
+    Tray,
+
+    /// Launch Control Center applet (native Rust tray daemon)
     Widget,
 
     /// Start local LLM engine ('spark', 'ollama', or 'hybrid')
@@ -140,10 +143,11 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some(Commands::Widget) => {
-            let _ = Command::new("python3")
-                .arg(format!("{}/orchestrator/power_widget.py", PROJECT_DIR))
-                .status();
+        Some(Commands::Tray) | Some(Commands::Widget) => {
+            if let Err(e) = op_tray::run_tray_daemon() {
+                eprintln!("Error running tray daemon: {}", e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::Start { engine }) => {
             let eng = engine.unwrap_or_else(|| "spark".to_string()).to_lowercase();

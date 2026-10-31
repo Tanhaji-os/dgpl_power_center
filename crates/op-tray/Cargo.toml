@@ -1,0 +1,13 @@
+[package]
+name = "op-tray"
+version = "0.1.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+description = "Ultra-lightweight native KDE StatusNotifierItem tray daemon for OP Workstation"
+
+[dependencies]
+op-core = { path = "../op-core" }
+op-tune = { path = "../op-tune" }
+ksni = { version = "0.3.7", features = ["blocking"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

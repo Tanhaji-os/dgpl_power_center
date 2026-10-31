@@ -4,6 +4,7 @@ members = [
     "op-tui",
     "op-tune",
     "op-engine",
+    "op-tray",
     "op-cli",
 ]
 resolver = "2"
