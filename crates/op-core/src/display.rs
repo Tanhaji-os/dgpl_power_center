@@ -6,6 +6,8 @@ pub struct DisplayController;
 impl DisplayController {
     const OVERRIDE_PATH: &'static str = "/run/op-refresh-override";
     const RATE_PATH: &'static str = "/run/op-refresh-rate";
+    const USER_OVERRIDE_PATH: &'static str = "/run/user/1000/op-refresh-override";
+    const USER_RATE_PATH: &'static str = "/run/user/1000/op-refresh-rate";
     const FALLBACK_OVERRIDE_PATH: &'static str = "/tmp/op-refresh-override";
     const FALLBACK_RATE_PATH: &'static str = "/tmp/op-refresh-rate";
 
@@ -30,12 +32,14 @@ impl DisplayController {
             for line in stdout.lines() {
                 if line.contains("1920x1080@") && line.contains('*') {
                     if line.contains("@40.00*") || line.contains("@40*") {
-                        let _ = fs::write(Self::RATE_PATH, "40");
+                        let _ = fs::write(Self::USER_RATE_PATH, "40");
                         let _ = fs::write(Self::FALLBACK_RATE_PATH, "40");
+                        let _ = fs::write(Self::RATE_PATH, "40");
                         return "40".to_string();
                     } else if line.contains("@60.00*") || line.contains("@60*") {
-                        let _ = fs::write(Self::RATE_PATH, "60");
+                        let _ = fs::write(Self::USER_RATE_PATH, "60");
                         let _ = fs::write(Self::FALLBACK_RATE_PATH, "60");
+                        let _ = fs::write(Self::RATE_PATH, "60");
                         return "60".to_string();
                     }
                 }
@@ -43,13 +47,19 @@ impl DisplayController {
         }
 
         // Fast fallback to cached rate if kscreen-doctor is unavailable
-        if let Ok(val) = fs::read_to_string(Self::RATE_PATH) {
+        if let Ok(val) = fs::read_to_string(Self::USER_RATE_PATH) {
             let t = val.trim();
             if t == "40" || t == "60" {
                 return t.to_string();
             }
         }
         if let Ok(val) = fs::read_to_string(Self::FALLBACK_RATE_PATH) {
+            let t = val.trim();
+            if t == "40" || t == "60" {
+                return t.to_string();
+            }
+        }
+        if let Ok(val) = fs::read_to_string(Self::RATE_PATH) {
             let t = val.trim();
             if t == "40" || t == "60" {
                 return t.to_string();
@@ -109,10 +119,12 @@ impl DisplayController {
         let status = cmd.status().map_err(|e| format!("Failed to run kscreen-doctor: {}", e))?;
 
         if status.success() {
-            let _ = fs::write(Self::OVERRIDE_PATH, hz);
-            let _ = fs::write(Self::RATE_PATH, effective_hz);
+            let _ = fs::write(Self::USER_OVERRIDE_PATH, hz);
+            let _ = fs::write(Self::USER_RATE_PATH, effective_hz);
             let _ = fs::write(Self::FALLBACK_OVERRIDE_PATH, hz);
             let _ = fs::write(Self::FALLBACK_RATE_PATH, effective_hz);
+            let _ = fs::write(Self::OVERRIDE_PATH, hz);
+            let _ = fs::write(Self::RATE_PATH, effective_hz);
             Ok(())
         } else {
             // Fallback attempt using numeric output ID
@@ -130,10 +142,12 @@ impl DisplayController {
             }
             let s2 = cmd2.status().map_err(|e| format!("Failed to run kscreen-doctor fallback: {}", e))?;
             if s2.success() {
-                let _ = fs::write(Self::OVERRIDE_PATH, hz);
-                let _ = fs::write(Self::RATE_PATH, effective_hz);
+                let _ = fs::write(Self::USER_OVERRIDE_PATH, hz);
+                let _ = fs::write(Self::USER_RATE_PATH, effective_hz);
                 let _ = fs::write(Self::FALLBACK_OVERRIDE_PATH, hz);
                 let _ = fs::write(Self::FALLBACK_RATE_PATH, effective_hz);
+                let _ = fs::write(Self::OVERRIDE_PATH, hz);
+                let _ = fs::write(Self::RATE_PATH, effective_hz);
                 Ok(())
             } else {
                 Err("kscreen-doctor returned non-zero exit code".to_string())

@@ -117,7 +117,7 @@ impl Drop for PowerEventListener {
 }
 
 pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
-    println!("👑 Starting OP Native Rust Tray Daemon (Event-Driven + Live Hover Stream)...");
+    println!("👑 Starting OP Native Rust Tray Daemon (1-Second Telemetry Loop)...");
 
     let tray = OpTray::new();
     let handle = tray
@@ -125,21 +125,13 @@ pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()
         .map_err(|e| format!("Failed to spawn StatusNotifierItem tray: {}", e))?;
 
-    println!("✅ OP Tray Daemon active on D-Bus. Dormant in 0.0% CPU kernel sleep, 500ms live auto-refresh on hover...");
+    println!("✅ OP Tray Daemon active on D-Bus (1-second precision refresh, 0.0% CPU)...");
 
-    let listener = PowerEventListener::new();
-
-    // 1-Second Precision Refresh Loop (Event-Driven uevent or 1000ms timer)
+    // 1-Second Precision Refresh Loop
     while !handle.is_closed() {
-        if let Some(ref l) = listener {
-            // Wait up to 1000ms (1 sec) for kernel uevent or timeout
-            let _ = l.wait_for_event(1000);
-        } else {
-            std::thread::sleep(std::time::Duration::from_millis(1000));
-        }
-
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         handle.update(|t| {
-            let _ = t.update_power_state();
+            t.update_power_state();
         });
     }
 

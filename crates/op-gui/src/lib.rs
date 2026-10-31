@@ -93,6 +93,12 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             if pending_dial.swap(l, Ordering::SeqCst) == l {
                 return;
             }
+            if let Some(app) = app_weak.upgrade() {
+                app.set_dial_level(l as i32);
+                let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
+                app.set_dial_name_str(name.into());
+                app.set_banner_text(format!("⚡ Applying Power Dial Level {}: {}...", l, name).into());
+            }
             let app_weak_async = app_weak.clone();
             let pending_async = pending_dial.clone();
             std::thread::spawn(move || {
@@ -111,6 +117,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         app.set_cpu_freq_str(format!("{} MHz", pwr.current_freq_mhz).into());
                         app.set_cpu_epp_str(pwr.current_epp.clone().into());
+                        app.set_display_hz_str(telem.display_hz.into());
                     }
                 });
             });
@@ -121,6 +128,9 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
         let app_weak = app.as_weak();
         app.on_set_fan_mode(move |mode| {
             let m = mode.to_string();
+            if let Some(app) = app_weak.upgrade() {
+                app.set_banner_text(format!("🌪️ Setting fans to: {}...", m).into());
+            }
             let app_weak_async = app_weak.clone();
             std::thread::spawn(move || {
                 match m.as_str() {
@@ -146,6 +156,10 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
         let app_weak = app.as_weak();
         app.on_set_display_hz(move |hz| {
             let h = hz.to_string();
+            if let Some(app) = app_weak.upgrade() {
+                app.set_display_hz_str(h.clone().into());
+                app.set_banner_text(format!("🖥️ Switching display to {} Hz...", h).into());
+            }
             let app_weak_async = app_weak.clone();
             std::thread::spawn(move || {
                 let _ = DisplayController::set_refresh_rate(&h);

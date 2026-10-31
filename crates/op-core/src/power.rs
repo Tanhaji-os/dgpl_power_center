@@ -160,11 +160,32 @@ impl PowerController {
             .parse::<u32>()
             .ok()?;
 
+        if max_khz >= 4500000 {
+            return Some(10);
+        }
+
         for cfg in DIAL_CONFIGS.iter() {
-            if (cfg.freq_khz as i64 - max_khz as i64).abs() < 50000 {
+            if (cfg.freq_khz as i64 - max_khz as i64).abs() < 80000 {
                 return Some(cfg.level);
             }
         }
+
+        // Fallback: check persisted mode file
+        if let Ok(val) = fs::read_to_string("/run/user/1000/op-power-mode") {
+            if let Ok(l) = val.trim().parse::<u8>() {
+                if (1..=10).contains(&l) {
+                    return Some(l);
+                }
+            }
+        }
+        if let Ok(val) = fs::read_to_string("/tmp/op-power-mode") {
+            if let Ok(l) = val.trim().parse::<u8>() {
+                if (1..=10).contains(&l) {
+                    return Some(l);
+                }
+            }
+        }
+
         None
     }
 
@@ -233,7 +254,12 @@ impl PowerController {
             }
         }
 
-        // Persist mode to /run for synchronization
+        // Apply display refresh rate configured for this dial level
+        let _ = crate::display::DisplayController::set_refresh_rate(cfg.display_hz);
+
+        // Persist mode to user runtime dir and /tmp for synchronization
+        let _ = fs::write("/run/user/1000/op-power-mode", level.to_string());
+        let _ = fs::write("/tmp/op-power-mode", level.to_string());
         let _ = fs::write("/run/op-power-mode", level.to_string());
 
         Ok(())
