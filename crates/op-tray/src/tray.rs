@@ -79,10 +79,39 @@ impl OpTray {
     pub fn format_runtime_str(pwr: &op_core::PowerStatus) -> String {
         pwr.est_time_str()
     }
+
+    pub fn launch_gui() {
+        let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/op"));
+        let mut cmd = Command::new(exe);
+        cmd.arg("gui");
+
+        // Forward active display session
+        if let Ok(w) = std::env::var("WAYLAND_DISPLAY") {
+            cmd.env("WAYLAND_DISPLAY", w);
+        } else {
+            cmd.env("WAYLAND_DISPLAY", "wayland-0");
+        }
+
+        if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
+            cmd.env("DISPLAY", ":1");
+        } else if let Ok(d) = std::env::var("DISPLAY") {
+            cmd.env("DISPLAY", d);
+        } else {
+            cmd.env("DISPLAY", ":0");
+        }
+
+        if let Ok(x) = std::env::var("XDG_RUNTIME_DIR") {
+            cmd.env("XDG_RUNTIME_DIR", x);
+        } else {
+            cmd.env("XDG_RUNTIME_DIR", "/run/user/1000");
+        }
+
+        let _ = cmd.spawn();
+    }
 }
 
 impl Tray for OpTray {
-    const MENU_ON_ACTIVATE: bool = true;
+    const MENU_ON_ACTIVATE: bool = false;
 
     fn id(&self) -> String {
         "op-power-tray".to_string()
@@ -145,10 +174,8 @@ impl Tray for OpTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        // Left click launches TUI cockpit in Konsole
-        let _ = Command::new("konsole")
-            .args(["-e", "op", "tui"])
-            .spawn();
+        // Left click launches Native Slint GUI Window
+        Self::launch_gui();
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -421,9 +448,7 @@ impl Tray for OpTray {
             StandardItem {
                 label: "🖼️  Open Desktop GUI Window (Native Slint)".to_string(),
                 activate: Box::new(|_| {
-                    let _ = Command::new("op")
-                        .arg("gui")
-                        .spawn();
+                    Self::launch_gui();
                 }),
                 ..Default::default()
             }

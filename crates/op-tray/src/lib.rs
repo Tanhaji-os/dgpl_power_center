@@ -129,29 +129,18 @@ pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = PowerEventListener::new();
 
-    // Event loop:
-    // 1. When actively hovered: streams live telemetry every 500ms (1/2 second) so tooltip auto-updates
-    // 2. When dormant: sleeps deeply in kernel poll (0.0% CPU) until hover or power event
+    // 1-Second Precision Refresh Loop (Event-Driven uevent or 1000ms timer)
     while !handle.is_closed() {
-        if OpTray::is_hover_active() {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            handle.update(|t| {
-                let _ = t.update_power_state();
-            });
+        if let Some(ref l) = listener {
+            // Wait up to 1000ms (1 sec) for kernel uevent or timeout
+            let _ = l.wait_for_event(1000);
         } else {
-            let event_triggered = if let Some(ref l) = listener {
-                l.wait_for_event(60_000)
-            } else {
-                std::thread::sleep(std::time::Duration::from_secs(60));
-                true
-            };
-
-            if event_triggered {
-                handle.update(|t| {
-                    let _ = t.update_power_state();
-                });
-            }
+            std::thread::sleep(std::time::Duration::from_millis(1000));
         }
+
+        handle.update(|t| {
+            let _ = t.update_power_state();
+        });
     }
 
     Ok(())

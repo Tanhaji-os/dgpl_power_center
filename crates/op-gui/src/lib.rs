@@ -6,6 +6,8 @@ use op_core::{
 };
 use op_tune::SystemTuner;
 use slint::Color;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
     let app = AppWindow::new()?;
@@ -75,94 +77,140 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
     // Initial load
     update_ui();
 
-    // 500ms Slint Timer for live smooth updates
+    // 1-Second Precision Slint Timer for live smooth updates
     let timer = slint::Timer::default();
     let update_ui_timer = update_ui.clone();
-    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
         update_ui_timer();
     });
 
-    // Wire Callbacks
+    // Wire Callbacks with non-blocking execution & instant UI reflection
     {
         let app_weak = app.as_weak();
-        app.on_set_dial_level(move |lvl| {
+        let pending_dial = Arc::new(AtomicU8::new(0));
+        app.on_dial_selected(move |lvl| {
             let l = lvl.clamp(1, 10) as u8;
-            let _ = PowerController::set_dial(l);
-            if let Some(app) = app_weak.upgrade() {
-                let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
-                app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {}", l, name).into());
-                app.set_dial_level(l as i32);
+            if pending_dial.swap(l, Ordering::SeqCst) == l {
+                return;
             }
+            let app_weak_async = app_weak.clone();
+            let pending_async = pending_dial.clone();
+            std::thread::spawn(move || {
+                let _ = PowerController::set_dial(l);
+                pending_async.store(0, Ordering::SeqCst);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
+                        app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {}", l, name).into());
+                        app.set_dial_level(l as i32);
+                        let telem = TelemetryCollector::collect();
+                        let pwr = &telem.power;
+                        app.set_dial_name_str(pwr.level_name.clone().into());
+                        if (1..=10).contains(&l) {
+                            app.set_dial_watts_str(DIAL_CONFIGS[(l - 1) as usize].est_watts.into());
+                        }
+                        app.set_cpu_freq_str(format!("{} MHz", pwr.current_freq_mhz).into());
+                        app.set_cpu_epp_str(pwr.current_epp.clone().into());
+                    }
+                });
+            });
         });
     }
 
     {
         let app_weak = app.as_weak();
         app.on_set_fan_mode(move |mode| {
-            let m = mode.as_str();
-            match m {
-                "silent" => {
-                    let _ = FanController::set_silent();
-                    if let Some(app) = app_weak.upgrade() {
-                        app.set_banner_text("🤫 Fans set to Silent (0 RPM)".into());
-                    }
+            let m = mode.to_string();
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                match m.as_str() {
+                    "silent" => { let _ = FanController::set_silent(); }
+                    "max" => { let _ = FanController::set_max(); }
+                    _ => { let _ = FanController::set_auto(); }
                 }
-                "max" => {
-                    let _ = FanController::set_max();
-                    if let Some(app) = app_weak.upgrade() {
-                        app.set_banner_text("🌪️ Fans set to Max Turbo (100% PWM)".into());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let telem = TelemetryCollector::collect();
+                        if let Some(ref f) = telem.fan {
+                            app.set_fan_mode_str(f.mode.as_str().into());
+                            app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", f.cpu_rpm, f.gpu_rpm).into());
+                        }
+                        app.set_banner_text(format!("🌪️ Fans updated to: {}", m).into());
                     }
-                }
-                _ => {
-                    let _ = FanController::set_auto();
-                    if let Some(app) = app_weak.upgrade() {
-                        app.set_banner_text("🔄 Fans restored to Dynamic Auto (BIOS Curve)".into());
-                    }
-                }
-            }
+                });
+            });
         });
     }
 
     {
         let app_weak = app.as_weak();
         app.on_set_display_hz(move |hz| {
-            let _ = DisplayController::set_refresh_rate(hz.as_str());
-            if let Some(app) = app_weak.upgrade() {
-                app.set_banner_text(format!("🖥️ Display refresh rate set to {}", hz).into());
-            }
+            let h = hz.to_string();
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let _ = DisplayController::set_refresh_rate(&h);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let telem = TelemetryCollector::collect();
+                        app.set_display_hz_str(telem.display_hz.into());
+                        app.set_banner_text(format!("🖥️ Display refresh rate switched to {} Hz", h).into());
+                    }
+                });
+            });
         });
     }
 
     {
         let app_weak = app.as_weak();
         app.on_clean_gpu_sleep(move || {
-            let _ = GpuController::clean_sleep();
-            if let Some(app) = app_weak.upgrade() {
-                app.set_banner_text("🛡️ Terminated apps on dGPU. Verifying D3cold sleep (0.0W)...".into());
-            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let _ = GpuController::clean_sleep();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let telem = TelemetryCollector::collect();
+                        let is_d3 = telem.gpu.is_d3cold;
+                        let gpu_str = if is_d3 { "D3cold (0.0W Sleep)" } else { "D0 Active (~4.1W)" };
+                        let gpu_color = if is_d3 {
+                            Color::from_argb_u8(255, 0, 230, 118)
+                        } else {
+                            Color::from_argb_u8(255, 224, 64, 251)
+                        };
+                        app.set_gpu_status_str(gpu_str.into());
+                        app.set_gpu_color(gpu_color);
+                        app.set_banner_text(if is_d3 {
+                            "🛡️ GPU power cut cleanly to 0.0W D3cold!".into()
+                        } else {
+                            "⚠️ GPU still in D0 state".into()
+                        });
+                    }
+                });
+            });
         });
     }
 
     {
         let app_weak = app.as_weak();
         app.on_apply_system_tune(move || {
-            let report = SystemTuner::tune_all();
-            if let Some(app) = app_weak.upgrade() {
-                app.set_banner_text(format!("🚀 60 FPS Workstation Tuning applied cleanly! ({} PIDs reniced)", report.scheduler_tuning.interactive_pids.len()).into());
-            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let report = SystemTuner::tune_all();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        app.set_banner_text(format!("🚀 60 FPS Tuning applied cleanly! ({} PIDs reniced)", report.scheduler_tuning.interactive_pids.len()).into());
+                    }
+                });
+            });
         });
     }
 
     {
-        let app_weak = app.as_weak();
         app.on_close_window(move || {
-            if let Some(app) = app_weak.upgrade() {
-                let _ = app.hide();
-            }
+            std::process::exit(0);
         });
     }
 
     app.run()?;
     Ok(())
 }
-

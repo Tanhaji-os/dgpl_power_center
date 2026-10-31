@@ -96,7 +96,7 @@ export component AppWindow inherits Window {
     in-out property <string> dial_watts_str: "< 3.0W target";
     in-out property <string> banner_text: "System healthy · 60 FPS tuning active";
 
-    callback set_dial_level(int);
+    callback dial_selected(int);
     callback set_fan_mode(string);
     callback set_display_hz(string);
     callback clean_gpu_sleep();
@@ -344,7 +344,10 @@ export component AppWindow inherits Window {
                     maximum: 10;
                     value: root.dial_level;
                     changed(val) => {
-                        root.set_dial_level(Math.round(val));
+                        let rounded = Math.round(val);
+                        if (rounded != root.dial_level) {
+                            root.dial_selected(rounded);
+                        }
                     }
                 }
 
@@ -354,22 +357,22 @@ export component AppWindow inherits Window {
                     ActionButton {
                         text: "🌙 Ultra-Eco (1)";
                         is_active: root.dial_level == 1;
-                        clicked => { root.set_dial_level(1); }
+                        clicked => { root.dial_selected(1); }
                     }
                     ActionButton {
                         text: "🍃 Eco Default (5)";
                         is_active: root.dial_level == 5;
-                        clicked => { root.set_dial_level(5); }
+                        clicked => { root.dial_selected(5); }
                     }
                     ActionButton {
                         text: "⚡ Perf Light (6)";
                         is_active: root.dial_level == 6;
-                        clicked => { root.set_dial_level(6); }
+                        clicked => { root.dial_selected(6); }
                     }
                     ActionButton {
                         text: "🚀 AC Max (10)";
                         is_active: root.dial_level == 10;
-                        clicked => { root.set_dial_level(10); }
+                        clicked => { root.dial_selected(10); }
                     }
                 }
             }

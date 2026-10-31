@@ -33,7 +33,7 @@ pub fn run_dashboard() -> Result<(), Box<dyn std::error::Error>> {
     let mut terminal = Terminal::new(backend)?;
 
     let mut app = App::new();
-    let tick_rate = Duration::from_millis(500);
+    let tick_rate = Duration::from_millis(1000);
     let mut last_tick = Instant::now();
 
     let res = run_loop(&mut terminal, &mut app, tick_rate, &mut last_tick);
