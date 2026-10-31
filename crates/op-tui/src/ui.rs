@@ -65,10 +65,17 @@ pub fn render(frame: &mut Frame, app: &App) {
     };
 
     let ac_str = if app.telemetry.power.ac_online {
-        "⚡ AC Connected (Charging/Wall)"
+        if app.telemetry.power.battery_percent >= 98 {
+            "⚡ AC Connected (Full)"
+        } else {
+            "⚡ AC Connected (Charging)"
+        }
     } else {
         "🔋 On Battery Power"
     };
+
+    let est_str = app.telemetry.power.est_time_str();
+    let energy_str = app.telemetry.power.energy_summary_str();
 
     let bat_lines = vec![
         Line::from(vec![
@@ -76,13 +83,13 @@ pub fn render(frame: &mut Frame, app: &App) {
             Span::styled(ac_str, Style::default().fg(if app.telemetry.power.ac_online { Color::Yellow } else { Color::Green }).add_modifier(Modifier::BOLD)),
         ]),
         Line::from(vec![
-            Span::styled("Discharge    : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{:.1} W", app.telemetry.power.discharge_watts), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  |  Est. Runtime: {:.1} hrs", app.telemetry.power.est_runtime_hours), Style::default().fg(Color::Gray)),
+            Span::styled("Energy Store : ", Style::default().fg(Color::DarkGray)),
+            Span::styled(energy_str, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
         ]),
         Line::from(vec![
-            Span::styled("Capacity     : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{}%", bat_pct), Style::default().fg(bat_color).add_modifier(Modifier::BOLD)),
+            Span::styled("Power Rate   : ", Style::default().fg(Color::DarkGray)),
+            Span::styled(format!("{:.1} W", app.telemetry.power.discharge_watts), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  |  {}", est_str), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         ]),
     ];
 

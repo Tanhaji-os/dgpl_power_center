@@ -32,11 +32,51 @@ pub struct PowerStatus {
     pub battery_percent: u8,
     pub battery_status: String,
     pub discharge_watts: f32,
+    pub energy_now_wh: f32,
+    pub energy_full_wh: f32,
     pub ac_online: bool,
     pub current_epp: String,
     pub scaling_max_freq_mhz: u32,
     pub current_freq_mhz: u32,
     pub est_runtime_hours: f32,
+}
+
+impl PowerStatus {
+    /// Format exact remaining or charge time based on Wh energy and active Watts
+    pub fn est_time_str(&self) -> String {
+        if self.ac_online && (self.battery_percent >= 98 || self.battery_status.eq_ignore_ascii_case("full")) {
+            return "Fully Charged".to_string();
+        }
+
+        if self.discharge_watts <= 0.3 || self.est_runtime_hours <= 0.0 {
+            if self.ac_online {
+                return "AC Plugged In".to_string();
+            } else {
+                return "Calculating...".to_string();
+            }
+        }
+
+        let total_mins = (self.est_runtime_hours * 60.0).round() as u32;
+        let hours = total_mins / 60;
+        let mins = total_mins % 60;
+
+        if self.battery_status.eq_ignore_ascii_case("charging") {
+            if hours > 0 {
+                format!("Est. {}h {}m to full", hours, mins)
+            } else {
+                format!("Est. {}m to full", mins)
+            }
+        } else if hours > 0 {
+            format!("Est. {}h {}m remaining", hours, mins)
+        } else {
+            format!("Est. {}m remaining", mins)
+        }
+    }
+
+    /// Format concise energy ratio string: "XX.X / YY.Y Wh (ZZ%)"
+    pub fn energy_summary_str(&self) -> String {
+        format!("{:.1} / {:.1} Wh ({}%)", self.energy_now_wh, self.energy_full_wh, self.battery_percent)
+    }
 }
 
 pub struct PowerController;
@@ -51,8 +91,8 @@ impl PowerController {
             .unwrap_or(false)
     }
 
-    /// Read live battery telemetry
-    pub fn get_battery_info() -> (u8, String, f32) {
+    /// Read live battery telemetry with exact Wh energy counters
+    pub fn get_battery_info() -> (u8, String, f32, f32, f32) {
         let bat_dir = Path::new("/sys/class/power_supply/BAT0");
         let capacity = fs::read_to_string(bat_dir.join("capacity"))
             .ok()
@@ -69,8 +109,21 @@ impl PowerController {
             .and_then(|s| s.trim().parse::<f32>().ok())
             .unwrap_or(0.0);
 
+        let energy_now_uwh = fs::read_to_string(bat_dir.join("energy_now"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .unwrap_or(0.0);
+
+        let energy_full_uwh = fs::read_to_string(bat_dir.join("energy_full"))
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .unwrap_or(43_197_000.0);
+
         let watts = power_now_uw / 1_000_000.0;
-        (capacity, status, watts)
+        let energy_now_wh = energy_now_uwh / 1_000_000.0;
+        let energy_full_wh = energy_full_uwh / 1_000_000.0;
+
+        (capacity, status, watts, energy_now_wh, energy_full_wh)
     }
 
     /// Read current CPU energy performance preference
@@ -118,7 +171,8 @@ impl PowerController {
     /// Read full power status
     pub fn get_status() -> Result<PowerStatus, String> {
         let ac_online = Self::is_ac_online();
-        let (battery_percent, battery_status, discharge_watts) = Self::get_battery_info();
+        let (battery_percent, battery_status, discharge_watts, energy_now_wh, energy_full_wh) =
+            Self::get_battery_info();
         let current_epp = Self::get_current_epp();
         let scaling_max_freq_mhz = Self::get_max_freq_mhz();
         let current_freq_mhz = Self::get_cur_freq_mhz();
@@ -129,9 +183,15 @@ impl PowerController {
             _ => "Custom".to_string(),
         };
 
+        // Exact physical runtime: Energy Remaining (Wh) / Active Power Draw (W)
         let est_runtime_hours = if discharge_watts > 0.5 {
-            // HP Victus 15 has 40.5 Wh battery
-            (40.5 * (battery_percent as f32 / 100.0)) / discharge_watts
+            if battery_status == "Charging" {
+                // Time to full charge: (Energy Full - Energy Now) / Charge Rate
+                (energy_full_wh - energy_now_wh).max(0.0) / discharge_watts
+            } else {
+                // Time remaining on battery: Energy Now / Discharge Rate
+                energy_now_wh / discharge_watts
+            }
         } else {
             0.0
         };
@@ -142,6 +202,8 @@ impl PowerController {
             battery_percent,
             battery_status,
             discharge_watts,
+            energy_now_wh,
+            energy_full_wh,
             ac_online,
             current_epp,
             scaling_max_freq_mhz,
@@ -150,7 +212,7 @@ impl PowerController {
         })
     }
 
-    /// Apply 1..10 Power Scaling Dial
+    /// Set power dial level (1–10) across all CPU policies
     pub fn set_dial(level: u8) -> Result<(), String> {
         if !(1..=10).contains(&level) {
             return Err("Power level must be between 1 and 10".to_string());
@@ -163,32 +225,17 @@ impl PowerController {
         let policy_dir = Path::new("/sys/devices/system/cpu/cpufreq");
         if let Ok(entries) = fs::read_dir(policy_dir) {
             for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name_str = name.to_string_lossy();
-                if name_str.starts_with("policy") {
-                    let p = entry.path();
-                    let _ = fs::write(p.join("scaling_max_freq"), &freq_str);
-                    let _ = fs::write(p.join("energy_performance_preference"), cfg.epp);
+                let p = entry.path();
+                if p.is_dir() && p.file_name().map(|n| n.to_string_lossy().starts_with("policy")).unwrap_or(false) {
+                    let _ = fs::write(p.join("scaling_max_freq"), freq_str.as_bytes());
+                    let _ = fs::write(p.join("energy_performance_preference"), cfg.epp.as_bytes());
                 }
             }
         }
 
-        // Apply display refresh mode if specified
-        if cfg.display_hz != "auto" {
-            let _ = crate::display::DisplayController::set_refresh_rate(cfg.display_hz);
-        }
-
-        // Adjust ACPI platform profile
-        let acpi_profile = if level <= 3 {
-            "low-power"
-        } else if level <= 7 {
-            "balanced"
-        } else {
-            "performance"
-        };
-        let _ = fs::write("/sys/firmware/acpi/platform_profile", acpi_profile);
+        // Persist mode to /run for synchronization
+        let _ = fs::write("/run/op-power-mode", level.to_string());
 
         Ok(())
     }
 }
-

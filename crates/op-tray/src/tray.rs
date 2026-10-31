@@ -26,6 +26,10 @@ impl OpTray {
         self.telemetry = TelemetryCollector::collect();
         self.last_refresh = Instant::now();
     }
+
+    pub fn format_runtime_str(pwr: &op_core::PowerStatus) -> String {
+        pwr.est_time_str()
+    }
 }
 
 impl Tray for OpTray {
@@ -65,16 +69,21 @@ impl Tray for OpTray {
             (0, 0, "Unknown")
         };
 
+        let pwr = &self.telemetry.power;
+        let runtime_str = pwr.est_time_str();
+        let energy_str = pwr.energy_summary_str();
+
         ToolTip {
             icon_name: self.icon_name(),
             icon_pixmap: Vec::new(),
             title: "👑 OP Workstation Cockpit".to_string(),
             description: format!(
-                "⚡ Power: Level {} ({})\n🔋 Battery: {}% ({:.1} W)\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM)\n🖥️ Display: {} Hz",
-                self.telemetry.power.level.unwrap_or(5),
-                self.telemetry.power.level_name,
-                self.telemetry.power.battery_percent,
-                self.telemetry.power.discharge_watts,
+                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n⏱️ {}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM)\n🖥️ Display: {} Hz",
+                pwr.level.unwrap_or(5),
+                pwr.level_name,
+                energy_str,
+                pwr.discharge_watts,
+                runtime_str,
                 self.telemetry.cpu_temp_c,
                 gpu_str,
                 fan_mode,
@@ -94,14 +103,15 @@ impl Tray for OpTray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items: Vec<MenuItem<Self>> = Vec::new();
+        let pwr = &self.telemetry.power;
 
-        // 1. Header info item
+        // 1. Header info items
         items.push(
             StandardItem {
                 label: format!(
                     "👑 OP Cockpit — Level {} ({})",
-                    self.telemetry.power.level.unwrap_or(5),
-                    self.telemetry.power.level_name
+                    pwr.level.unwrap_or(5),
+                    pwr.level_name
                 ),
                 enabled: false,
                 ..Default::default()
@@ -112,11 +122,10 @@ impl Tray for OpTray {
         items.push(
             StandardItem {
                 label: format!(
-                    "🔋 {}% ({:.1} W) · 🌡️ {:.1}°C · 🖥️ {}Hz",
-                    self.telemetry.power.battery_percent,
-                    self.telemetry.power.discharge_watts,
-                    self.telemetry.cpu_temp_c,
-                    self.telemetry.display_hz
+                    "🔋 {} · {:.1} W · ⏱️ {}",
+                    pwr.energy_summary_str(),
+                    pwr.discharge_watts,
+                    pwr.est_time_str()
                 ),
                 enabled: false,
                 ..Default::default()

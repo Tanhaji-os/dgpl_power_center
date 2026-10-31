@@ -289,11 +289,18 @@ fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
                             "├── Power Source     : {}",
                             if st.ac_online { "AC Adapter (Plugged In)" } else { "Battery" }
                         );
-                        println!("├── Battery Capacity : {}% ({})", st.battery_percent, st.battery_status);
-                        println!("├── Discharge Rate   : {:.2} W", st.discharge_watts);
-                        if st.discharge_watts > 0.5 {
-                            println!("├── Est. Battery Life: {:.1} Hours remaining", st.est_runtime_hours);
-                        }
+                        println!(
+                            "├── Battery Capacity : {}% ({})",
+                            st.battery_percent, st.battery_status
+                        );
+                        println!(
+                            "├── Energy Storage   : {:.2} Wh remaining / {:.2} Wh total ({:.1}%)",
+                            st.energy_now_wh,
+                            st.energy_full_wh,
+                            (st.energy_now_wh / st.energy_full_wh.max(0.1)) * 100.0
+                        );
+                        println!("├── Power Rate       : {:.2} W", st.discharge_watts);
+                        println!("├── Est. Runtime     : {}", st.est_time_str());
                         println!("├── CPU Governor EPP : {}", st.current_epp);
                         println!(
                             "└── CPU Frequency    : Cur {} MHz / Max Cap {} MHz",
@@ -434,7 +441,12 @@ fn handle_telemetry(json: bool) {
         println!("🌡️  CPU Temperature : {:.1} °C", telem.cpu_temp_c);
         println!("🖥️  Display Refresh : {} Hz", telem.display_hz);
         println!("⚡ Power Source    : {}", if telem.power.ac_online { "AC Plugged In" } else { "Battery" });
-        println!("🔋 Battery Level   : {}% ({:.2} W discharge)", telem.power.battery_percent, telem.power.discharge_watts);
+        println!(
+            "🔋 Battery Energy   : {} @ {:.2} W",
+            telem.power.energy_summary_str(),
+            telem.power.discharge_watts
+        );
+        println!("⏱️  Estimated Time  : {}", telem.power.est_time_str());
         println!(
             "🎛️  Power Dial      : Level {} ({})",
             telem.power.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()),
