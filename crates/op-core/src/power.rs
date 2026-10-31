@@ -82,18 +82,43 @@ impl PowerStatus {
 pub struct PowerController;
 
 impl PowerController {
-    /// Read AC adapter online status
+    /// Read AC adapter online status with multi-supply fallback
     pub fn is_ac_online() -> bool {
-        fs::read_to_string("/sys/class/power_supply/ACAD/online")
-            .ok()
-            .and_then(|s| s.trim().parse::<u8>().ok())
-            .map(|v| v == 1)
-            .unwrap_or(false)
+        let ps_dir = Path::new("/sys/class/power_supply");
+        if let Ok(entries) = fs::read_dir(ps_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("AC") || name_str.starts_with("ADP") {
+                    if let Ok(val) = fs::read_to_string(entry.path().join("online")) {
+                        if val.trim() == "1" {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
-    /// Read live battery telemetry with exact Wh energy counters
+    /// Discover battery directory dynamically (BAT0, BAT1, etc.)
+    pub fn find_battery_dir() -> Option<std::path::PathBuf> {
+        let ps_dir = Path::new("/sys/class/power_supply");
+        if let Ok(entries) = fs::read_dir(ps_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("BAT") {
+                    return Some(entry.path());
+                }
+            }
+        }
+        None
+    }
+
+    /// Read live battery telemetry with exact Wh energy counters and unit auto-conversion
     pub fn get_battery_info() -> (u8, String, f32, f32, f32) {
-        let bat_dir = Path::new("/sys/class/power_supply/BAT0");
+        let bat_dir = Self::find_battery_dir().unwrap_or_else(|| std::path::PathBuf::from("/sys/class/power_supply/BAT0"));
         let capacity = fs::read_to_string(bat_dir.join("capacity"))
             .ok()
             .and_then(|s| s.trim().parse::<u8>().ok())
@@ -104,24 +129,40 @@ impl PowerController {
             .trim()
             .to_string();
 
-        let power_now_uw = fs::read_to_string(bat_dir.join("power_now"))
+        let voltage_uv = fs::read_to_string(bat_dir.join("voltage_now"))
             .ok()
             .and_then(|s| s.trim().parse::<f32>().ok())
-            .unwrap_or(0.0);
+            .unwrap_or(11_500_000.0);
 
-        let energy_now_uwh = fs::read_to_string(bat_dir.join("energy_now"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .unwrap_or(0.0);
+        // 1. Power draw: try power_now (uW), fallback to current_now (uA) * voltage_now (uV)
+        let watts = if let Ok(val) = fs::read_to_string(bat_dir.join("power_now")) {
+            val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+        } else if let Ok(val) = fs::read_to_string(bat_dir.join("current_now")) {
+            let current_ua = val.trim().parse::<f32>().unwrap_or(0.0);
+            (current_ua * voltage_uv) / 1_000_000_000_000.0
+        } else {
+            0.0
+        };
 
-        let energy_full_uwh = fs::read_to_string(bat_dir.join("energy_full"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .unwrap_or(43_197_000.0);
+        // 2. Remaining Energy: try energy_now (uWh), fallback to charge_now (uAh) * voltage_now (uV)
+        let energy_now_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_now")) {
+            val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+        } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_now")) {
+            let charge_uah = val.trim().parse::<f32>().unwrap_or(0.0);
+            (charge_uah * voltage_uv) / 1_000_000_000_000.0
+        } else {
+            0.0
+        };
 
-        let watts = power_now_uw / 1_000_000.0;
-        let energy_now_wh = energy_now_uwh / 1_000_000.0;
-        let energy_full_wh = energy_full_uwh / 1_000_000.0;
+        // 3. Full Energy Capacity: try energy_full (uWh), fallback to charge_full (uAh) * voltage_now (uV)
+        let energy_full_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_full")) {
+            val.trim().parse::<f32>().unwrap_or(43_197_000.0) / 1_000_000.0
+        } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_full")) {
+            let charge_full_uah = val.trim().parse::<f32>().unwrap_or(3_756_000.0);
+            (charge_full_uah * voltage_uv) / 1_000_000_000_000.0
+        } else {
+            43.2
+        };
 
         (capacity, status, watts, energy_now_wh, energy_full_wh)
     }

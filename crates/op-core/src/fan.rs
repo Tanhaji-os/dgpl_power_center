@@ -1,6 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
+
+static CACHED_FAN_STATUS: RwLock<Option<(Instant, FanStatus)>> = RwLock::new(None);
+static IS_SAMPLING_FANS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FanStatus {
@@ -60,8 +66,8 @@ impl FanController {
             .unwrap_or(0)
     }
 
-    /// Read live fan telemetry & status
-    pub fn get_status() -> Result<FanStatus, String> {
+    /// Read live fan status directly from EC hardware (synchronous ACPI WMI latency)
+    pub fn read_hardware_status() -> Result<FanStatus, String> {
         let hwmon = Self::find_hwmon()?;
         let cpu_rpm = Self::read_u32(&hwmon.join("fan1_input"));
         let gpu_rpm = Self::read_u32(&hwmon.join("fan2_input"));
@@ -100,12 +106,52 @@ impl FanController {
         })
     }
 
+    /// Read live fan telemetry with asynchronous background refresh (<10µs latency)
+    pub fn get_status() -> Result<FanStatus, String> {
+        // 1. Check if we have a valid cached reading
+        if let Ok(guard) = CACHED_FAN_STATUS.read() {
+            if let Some((instant, ref status)) = *guard {
+                if instant.elapsed() < Duration::from_millis(2500) {
+                    return Ok(status.clone());
+                }
+                // Cache is >2.5s old: spawn non-blocking background thread to refresh hardware registers
+                if !IS_SAMPLING_FANS.swap(true, Ordering::SeqCst) {
+                    std::thread::spawn(|| {
+                        if let Ok(fresh) = Self::read_hardware_status() {
+                            if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+                                *w = Some((Instant::now(), fresh));
+                            }
+                        }
+                        IS_SAMPLING_FANS.store(false, Ordering::SeqCst);
+                    });
+                }
+                return Ok(status.clone());
+            }
+        }
+
+        // 2. Initial cold start (cache empty): perform initial read and cache it
+        let initial = Self::read_hardware_status()?;
+        if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+            *w = Some((Instant::now(), initial.clone()));
+        }
+        Ok(initial)
+    }
+
     /// Restore dynamic auto curve managed by EC BIOS
     pub fn set_auto() -> Result<(), String> {
         let hwmon = Self::find_hwmon()?;
         fs::write(hwmon.join("pwm1_enable"), "2")
             .map_err(|e| format!("Failed to set pwm1_enable to 2 (auto): {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "balanced");
+
+        // Optimistically update cache
+        if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+            if let Some((_, ref mut status)) = *w {
+                status.pwm1_enable = 2;
+                status.mode = "Auto (BIOS Curve)".to_string();
+                status.platform_profile = "balanced".to_string();
+            }
+        }
         Ok(())
     }
 
@@ -115,6 +161,15 @@ impl FanController {
         fs::write(hwmon.join("pwm1_enable"), "0")
             .map_err(|e| format!("Failed to set pwm1_enable to 0 (max): {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "performance");
+
+        // Optimistically update cache
+        if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+            if let Some((_, ref mut status)) = *w {
+                status.pwm1_enable = 0;
+                status.mode = "Max Turbo (100%)".to_string();
+                status.platform_profile = "performance".to_string();
+            }
+        }
         Ok(())
     }
 
@@ -128,6 +183,17 @@ impl FanController {
         fs::write(hwmon.join("pwm2"), "0")
             .map_err(|e| format!("Failed to write pwm2: {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "low-power");
+
+        // Optimistically update cache
+        if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+            if let Some((_, ref mut status)) = *w {
+                status.pwm1_enable = 1;
+                status.pwm1 = 0;
+                status.pwm2 = 0;
+                status.mode = "Silent (0 RPM)".to_string();
+                status.platform_profile = "low-power".to_string();
+            }
+        }
         Ok(())
     }
 
@@ -150,7 +216,15 @@ impl FanController {
         fs::write(hwmon.join("pwm2"), pwm_val.to_string())
             .map_err(|e| format!("Failed to set pwm2: {}", e))?;
 
+        // Optimistically update cache
+        if let Ok(mut w) = CACHED_FAN_STATUS.write() {
+            if let Some((_, ref mut status)) = *w {
+                status.pwm1_enable = 1;
+                status.pwm1 = pwm_val;
+                status.pwm2 = pwm_val;
+                status.mode = format!("Manual ({}%)", pct);
+            }
+        }
         Ok(())
     }
 }
-

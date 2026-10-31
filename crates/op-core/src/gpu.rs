@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +14,35 @@ pub struct GpuStatus {
 pub struct GpuController;
 
 impl GpuController {
-    const RUNTIME_STATUS_PATH: &'static str = "/sys/bus/pci/devices/0000:01:00.0/power/runtime_status";
+    /// Discover NVIDIA discrete GPU PCI device directory dynamically
+    pub fn find_nvidia_pci_dir() -> PathBuf {
+        let default_path = PathBuf::from("/sys/bus/pci/devices/0000:01:00.0");
+        if default_path.exists() {
+            return default_path;
+        }
+
+        let pci_dir = Path::new("/sys/bus/pci/devices");
+        if let Ok(entries) = fs::read_dir(pci_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(v) = fs::read_to_string(p.join("vendor")) {
+                    if v.trim().eq_ignore_ascii_case("0x10de") {
+                        if let Ok(c) = fs::read_to_string(p.join("class")) {
+                            if c.trim().starts_with("0x03") {
+                                return p;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        default_path
+    }
 
     /// Read raw PCIe runtime power status without waking the GPU
     pub fn get_runtime_status() -> String {
-        fs::read_to_string(Self::RUNTIME_STATUS_PATH)
+        let pci_dir = Self::find_nvidia_pci_dir();
+        fs::read_to_string(pci_dir.join("power/runtime_status"))
             .unwrap_or_else(|_| "unknown".to_string())
             .trim()
             .to_string()
@@ -59,13 +84,17 @@ impl GpuController {
 
     /// Safely terminate applications holding the discrete GPU to allow D3cold sleep
     pub fn clean_sleep() -> Result<(), String> {
-        // Display servers are strictly immune
+        // Display servers and system daemons are strictly immune
         // 1. Terminate Flatpak mission center root and process group
         let _ = Command::new("flatpak").args(["kill", "io.missioncenter.MissionCenter"]).status();
         let _ = Command::new("pkill").args(["-9", "-f", "missioncenter"]).status();
 
         // 2. Scan remaining processes on /dev/nvidia*
-        let protected = ["kwin", "kwin_wayland", "Xorg", "Xwayland", "sddm", "systemd"];
+        let protected = [
+            "kwin", "kwin_wayland", "Xorg", "Xwayland", "sddm", "systemd",
+            "dbus-broker", "dbus-daemon", "plasmashell", "antigravity", "antigravity-ide"
+        ];
+
         if let Ok(output) = Command::new("fuser").args(["/dev/nvidia0", "/dev/nvidiactl"]).output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for pid_str in stdout.split_whitespace() {
@@ -83,4 +112,3 @@ impl GpuController {
         Ok(())
     }
 }
-

@@ -11,6 +11,7 @@ use op_core::{
 };
 
 static LAST_HOVER_EPOCH_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_GUI_LAUNCH_MS: AtomicU64 = AtomicU64::new(0);
 
 pub struct OpTray {
     pub ac_online: bool,
@@ -98,6 +99,12 @@ impl OpTray {
             || self.fan_is_turbo != fan_is_turbo
             || self.is_d3cold != is_d3;
 
+        // Auto-sync display refresh rate when AC transitions and override is "auto"
+        let override_setting = DisplayController::get_override_setting();
+        if override_setting == "auto" && self.ac_online != pwr.ac_online {
+            let _ = DisplayController::set_refresh_rate("auto");
+        }
+
         self.ac_online = pwr.ac_online;
         self.battery_percent = pwr.battery_percent;
         self.fan_is_turbo = fan_is_turbo;
@@ -125,36 +132,21 @@ impl OpTray {
     }
 
     pub fn launch_gui() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let last = LAST_GUI_LAUNCH_MS.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < 1000 {
+            // Debounce: prevent rapid multi-window spamming
+            return;
+        }
+        LAST_GUI_LAUNCH_MS.store(now, Ordering::Relaxed);
+
         let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/usr/local/bin/op"));
         let mut cmd = Command::new(exe);
         cmd.arg("gui");
-
-        // Forward active display session
-        if let Ok(w) = std::env::var("WAYLAND_DISPLAY") {
-            cmd.env("WAYLAND_DISPLAY", w);
-        } else {
-            cmd.env("WAYLAND_DISPLAY", "wayland-0");
-        }
-
-        if std::path::Path::new("/tmp/.X11-unix/X1").exists() {
-            cmd.env("DISPLAY", ":1");
-        } else if let Ok(d) = std::env::var("DISPLAY") {
-            cmd.env("DISPLAY", d);
-        } else {
-            cmd.env("DISPLAY", ":0");
-        }
-
-        if let Ok(x) = std::env::var("XDG_RUNTIME_DIR") {
-            cmd.env("XDG_RUNTIME_DIR", x);
-        } else {
-            cmd.env("XDG_RUNTIME_DIR", "/run/user/1000");
-        }
-
-        if let Ok(b) = std::env::var("DBUS_SESSION_BUS_ADDRESS") {
-            cmd.env("DBUS_SESSION_BUS_ADDRESS", b);
-        } else {
-            cmd.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
-        }
+        DisplayController::configure_env(&mut cmd);
 
         match cmd.spawn() {
             Ok(child) => {

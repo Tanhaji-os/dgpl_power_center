@@ -18,15 +18,37 @@ pub struct FullTelemetry {
 pub struct TelemetryCollector;
 
 impl TelemetryCollector {
-    /// Read CPU temperature from k10temp in Celsius
+    /// Read CPU temperature with multi-source fallback (k10temp, coretemp, acpitz, thermal_zone)
     pub fn get_cpu_temp() -> f32 {
+        // 1. Scan hwmon for k10temp (AMD), coretemp (Intel), or acpitz
         if let Ok(entries) = fs::read_dir("/sys/class/hwmon") {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if let Ok(name) = fs::read_to_string(p.join("name")) {
-                    if name.trim() == "k10temp" {
-                        if let Ok(val_str) = fs::read_to_string(p.join("temp1_input")) {
-                            if let Ok(mc) = val_str.trim().parse::<f32>() {
+                    let n = name.trim();
+                    if n == "k10temp" || n == "coretemp" || n == "acpitz" {
+                        for node in &["temp1_input", "temp2_input"] {
+                            if let Ok(val_str) = fs::read_to_string(p.join(node)) {
+                                if let Ok(mc) = val_str.trim().parse::<f32>() {
+                                    if mc > 0.0 {
+                                        return mc / 1000.0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to ACPI thermal zone
+        if let Ok(entries) = fs::read_dir("/sys/class/thermal") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.file_name().map(|n| n.to_string_lossy().starts_with("thermal_zone")).unwrap_or(false) {
+                    if let Ok(val_str) = fs::read_to_string(p.join("temp")) {
+                        if let Ok(mc) = val_str.trim().parse::<f32>() {
+                            if mc > 0.0 {
                                 return mc / 1000.0;
                             }
                         }
@@ -34,6 +56,7 @@ impl TelemetryCollector {
                 }
             }
         }
+
         0.0
     }
 
