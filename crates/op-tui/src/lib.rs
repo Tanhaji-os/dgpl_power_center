@@ -92,3 +92,4 @@ fn run_loop<B: ratatui::backend::Backend>(
     }
     Ok(())
 }
+
