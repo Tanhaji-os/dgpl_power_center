@@ -1069,7 +1069,7 @@ class PowerControlWidget(QWidget):
 
     def init_timer(self):
         self.timer = QTimer(self)
-        self.timer.setInterval(2500) # Poll every 2.5 seconds
+        self.timer.setInterval(1000) # Poll every 1.0 second for snappy real-time feedback
         self.timer.timeout.connect(self.update_telemetry)
         self.timer.start()
 

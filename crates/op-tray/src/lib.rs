@@ -125,16 +125,16 @@ pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()
         .map_err(|e| format!("Failed to spawn StatusNotifierItem tray: {}", e))?;
 
-    println!("✅ OP Tray Daemon active on D-Bus. Dormant in 0.0% CPU kernel sleep, 1Hz live auto-refresh on hover...");
+    println!("✅ OP Tray Daemon active on D-Bus. Dormant in 0.0% CPU kernel sleep, 500ms live auto-refresh on hover...");
 
     let listener = PowerEventListener::new();
 
     // Event loop:
-    // 1. When actively hovered: streams live telemetry every 1 second so tooltip auto-updates
+    // 1. When actively hovered: streams live telemetry every 500ms (1/2 second) so tooltip auto-updates
     // 2. When dormant: sleeps deeply in kernel poll (0.0% CPU) until hover or power event
     while !handle.is_closed() {
         if OpTray::is_hover_active() {
-            std::thread::sleep(std::time::Duration::from_millis(1000));
+            std::thread::sleep(std::time::Duration::from_millis(500));
             handle.update(|t| {
                 let _ = t.update_power_state();
             });

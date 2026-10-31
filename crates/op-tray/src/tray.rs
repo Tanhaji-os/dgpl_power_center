@@ -43,7 +43,7 @@ impl OpTray {
         crate::wake_up_loop();
     }
 
-    /// Check if user has actively hovered/inspected the tray within the last 4 seconds
+    /// Check if user has actively hovered/inspected the tray within the last 1.5 seconds
     pub fn is_hover_active() -> bool {
         let last = LAST_HOVER_EPOCH_MS.load(Ordering::Relaxed);
         if last == 0 {
@@ -53,7 +53,7 @@ impl OpTray {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        now.saturating_sub(last) < 4000
+        now.saturating_sub(last) < 1500
     }
 
     /// Refresh cached power state for icon display; returns true if icon state changed
