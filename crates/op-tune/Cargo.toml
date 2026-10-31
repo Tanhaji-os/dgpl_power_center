@@ -1,0 +1,11 @@
+[package]
+name = "op-tune"
+version = "0.1.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+description = "Modular high-performance Linux workstation latency, sysctl, and scheduler tuner"
+
+[dependencies]
+op-core = { path = "../op-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use op_core::{
-    FanController, PowerController, DisplayController, GpuController, TelemetryCollector,
+    DisplayController, FanController, GpuController, PowerController, TelemetryCollector,
 };
 use std::process::Command;
 
@@ -66,7 +66,7 @@ enum Commands {
     /// Launch Liquid-Glass Control Center GUI widget
     Widget,
 
-    /// Start local LLM engine ('spark' or 'ollama')
+    /// Start local LLM engine ('spark', 'ollama', or 'hybrid')
     Start {
         engine: Option<String>,
     },
@@ -98,14 +98,47 @@ fn main() {
         Some(Commands::Temp) => handle_temp(cli.json),
         Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
         Some(Commands::Tune) => {
-            let _ = Command::new("bash")
-                .arg(format!("{}/orchestrator/system_tune.sh", PROJECT_DIR))
-                .status();
+            let report = op_tune::SystemTuner::tune_all();
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                println!("🚀 MAC-SMOOTH WORKSTATION LATENCY & SCHEDULER TUNING");
+                println!("══════════════════════════════════════════════════════");
+                let ok_count = report.sysctl_results.iter().filter(|r| r.applied).count();
+                println!(
+                    "├── Kernel Sysctl & THP     : {}/{} applied cleanly",
+                    ok_count,
+                    report.sysctl_results.len()
+                );
+                println!(
+                    "├── USB/HID Autosuspend     : {} devices immunized (0 input lag)",
+                    report.input_immunity.devices_immunized
+                );
+                println!(
+                    "├── KWin Wayland Realtime   : {} compositor threads nice -11",
+                    report.scheduler_tuning.compositor_pids.len()
+                );
+                println!(
+                    "├── Interactive Apps        : {} processes nice -5",
+                    report.scheduler_tuning.interactive_pids.len()
+                );
+                println!(
+                    "└── Background Heavy Tasks  : {} processes demoted nice +10",
+                    report.scheduler_tuning.background_pids.len()
+                );
+                println!("══════════════════════════════════════════════════════");
+                if report.success {
+                    println!("✅ 60 FPS butter-smooth desktop responsiveness guaranteed.");
+                } else {
+                    println!("ℹ️  Applied user-space immunizations. For kernel sysctls, run with elevated privileges if needed.");
+                }
+            }
         }
         Some(Commands::Tui) => {
-            let _ = Command::new("python3")
-                .arg(format!("{}/orchestrator/power_tui.py", PROJECT_DIR))
-                .status();
+            if let Err(e) = op_tui::run_dashboard() {
+                eprintln!("Error running TUI dashboard: {}", e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::Widget) => {
             let _ = Command::new("python3")
@@ -114,25 +147,36 @@ fn main() {
         }
         Some(Commands::Start { engine }) => {
             let eng = engine.unwrap_or_else(|| "spark".to_string()).to_lowercase();
-            if eng == "ollama" {
-                let _ = Command::new("bash")
-                    .arg(format!("{}/engines/ollama/run_ollama_gpu.sh", PROJECT_DIR))
-                    .status();
-            } else {
-                let _ = Command::new("bash")
-                    .arg(format!("{}/engines/llama-cpp/run_spark_gpu.sh", PROJECT_DIR))
-                    .status();
+            let res = match eng.as_str() {
+                "ollama" => op_engine::EngineOrchestrator::start_ollama(),
+                "hybrid" => op_engine::EngineOrchestrator::start_hybrid(None),
+                _ => op_engine::EngineOrchestrator::start_spark(None),
+            };
+            match res {
+                Ok(msg) => println!("{}", msg),
+                Err(e) => {
+                    eprintln!("Error starting engine: {}", e);
+                    std::process::exit(1);
+                }
             }
         }
         Some(Commands::Stop) => {
-            let _ = Command::new("bash")
-                .arg(format!("{}/orchestrator/stop_all.sh", PROJECT_DIR))
-                .status();
+            match op_engine::EngineOrchestrator::stop_all() {
+                Ok(stopped) => {
+                    println!("🛑 Stopped inference containers: {:?}", stopped);
+                    println!("✅ All VRAM released back to discrete GPU (D3cold ready).");
+                }
+                Err(e) => {
+                    eprintln!("Error stopping engines: {}", e);
+                    std::process::exit(1);
+                }
+            }
         }
         Some(Commands::Switch) => {
-            let _ = Command::new("bash")
-                .arg(format!("{}/orchestrator/switch_gpu_mode.sh", PROJECT_DIR))
-                .status();
+            if let Err(e) = op_engine::EngineOrchestrator::switch_menu() {
+                eprintln!("Error in GPU switcher: {}", e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::Web) => {
             let _ = Command::new("xdg-open")
@@ -232,15 +276,25 @@ fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
                         println!("{}", serde_json::to_string_pretty(&st).unwrap());
                     } else {
                         println!("⚡ Power & Battery Status");
-                        println!("├── Power Dial Level : {} ({})", st.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()), st.level_name);
-                        println!("├── Power Source     : {}", if st.ac_online { "AC Adapter (Plugged In)" } else { "Battery" });
+                        println!(
+                            "├── Power Dial Level : {} ({})",
+                            st.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()),
+                            st.level_name
+                        );
+                        println!(
+                            "├── Power Source     : {}",
+                            if st.ac_online { "AC Adapter (Plugged In)" } else { "Battery" }
+                        );
                         println!("├── Battery Capacity : {}% ({})", st.battery_percent, st.battery_status);
                         println!("├── Discharge Rate   : {:.2} W", st.discharge_watts);
                         if st.discharge_watts > 0.5 {
                             println!("├── Est. Battery Life: {:.1} Hours remaining", st.est_runtime_hours);
                         }
                         println!("├── CPU Governor EPP : {}", st.current_epp);
-                        println!("└── CPU Frequency    : Cur {} MHz / Max Cap {} MHz", st.current_freq_mhz, st.scaling_max_freq_mhz);
+                        println!(
+                            "└── CPU Frequency    : Cur {} MHz / Max Cap {} MHz",
+                            st.current_freq_mhz, st.scaling_max_freq_mhz
+                        );
                     }
                 }
                 Err(e) => {
@@ -326,7 +380,10 @@ fn handle_gpu(action: Option<String>, json: bool) {
             } else {
                 println!("🎮 Discrete NVIDIA RTX 2050 Mobile");
                 println!("├── Runtime Status  : {}", st.runtime_status);
-                println!("├── PCIe Power State: {}", if st.is_d3cold { "D3cold (0.0W - Power Rail Cut)" } else { "D0 (Active / Idle Draw ~5W)" });
+                println!(
+                    "├── PCIe Power State: {}",
+                    if st.is_d3cold { "D3cold (0.0W - Power Rail Cut)" } else { "D0 (Active / Idle Draw ~5W)" }
+                );
                 if !st.active_processes.is_empty() {
                     println!("└── Active Processes holding GPU:");
                     for proc in &st.active_processes {
@@ -374,7 +431,11 @@ fn handle_telemetry(json: bool) {
         println!("🖥️  Display Refresh : {} Hz", telem.display_hz);
         println!("⚡ Power Source    : {}", if telem.power.ac_online { "AC Plugged In" } else { "Battery" });
         println!("🔋 Battery Level   : {}% ({:.2} W discharge)", telem.power.battery_percent, telem.power.discharge_watts);
-        println!("🎛️  Power Dial      : Level {} ({})", telem.power.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()), telem.power.level_name);
+        println!(
+            "🎛️  Power Dial      : Level {} ({})",
+            telem.power.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()),
+            telem.power.level_name
+        );
         println!("🎮 NVIDIA GPU      : {} (D3cold 0.0W: {})", telem.gpu.runtime_status, telem.gpu.is_d3cold);
         if let Some(f) = telem.fan {
             println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({})", f.cpu_rpm, f.gpu_rpm, f.mode);

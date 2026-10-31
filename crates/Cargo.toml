@@ -1,7 +1,9 @@
 [workspace]
 members = [
     "op-core",
+    "op-tui",
+    "op-tune",
+    "op-engine",
     "op-cli",
 ]
 resolver = "2"
-
