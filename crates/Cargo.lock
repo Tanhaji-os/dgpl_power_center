@@ -658,6 +658,7 @@ name = "op-tray"
 version = "0.1.0"
 dependencies = [
  "ksni",
+ "libc",
  "op-core",
  "op-tune",
  "serde",

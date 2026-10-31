@@ -1,30 +1,52 @@
 use std::process::Command;
-use std::time::Instant;
 use ksni::{
     menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu},
     ToolTip, Tray,
 };
 use op_core::{
-    DisplayController, FanController, FullTelemetry, GpuController, PowerController,
+    DisplayController, FanController, GpuController, PowerController,
     TelemetryCollector, DIAL_CONFIGS,
 };
 
 pub struct OpTray {
-    pub telemetry: FullTelemetry,
-    pub last_refresh: Instant,
+    pub ac_online: bool,
+    pub battery_percent: u8,
+    pub fan_is_turbo: bool,
 }
 
 impl OpTray {
     pub fn new() -> Self {
+        let ac_online = PowerController::is_ac_online();
+        let (battery_percent, _, _, _, _) = PowerController::get_battery_info();
+        let fan_is_turbo = FanController::get_status()
+            .map(|f| f.mode.contains("Max") || f.mode.contains("Turbo"))
+            .unwrap_or(false);
+
         Self {
-            telemetry: TelemetryCollector::collect(),
-            last_refresh: Instant::now(),
+            ac_online,
+            battery_percent,
+            fan_is_turbo,
         }
     }
 
-    pub fn refresh(&mut self) {
-        self.telemetry = TelemetryCollector::collect();
-        self.last_refresh = Instant::now();
+    /// Refresh cached power state for icon display; returns true if icon state changed
+    pub fn update_power_state(&mut self) -> bool {
+        let ac_online = PowerController::is_ac_online();
+        let (battery_percent, _, _, _, _) = PowerController::get_battery_info();
+        let fan_is_turbo = FanController::get_status()
+            .map(|f| f.mode.contains("Max") || f.mode.contains("Turbo"))
+            .unwrap_or(false);
+
+        let changed = self.ac_online != ac_online
+            || (self.battery_percent <= 20) != (battery_percent <= 20)
+            || (self.battery_percent <= 50) != (battery_percent <= 50)
+            || self.fan_is_turbo != fan_is_turbo;
+
+        self.ac_online = ac_online;
+        self.battery_percent = battery_percent;
+        self.fan_is_turbo = fan_is_turbo;
+
+        changed
     }
 
     pub fn format_runtime_str(pwr: &op_core::PowerStatus) -> String {
@@ -44,16 +66,14 @@ impl Tray for OpTray {
     }
 
     fn icon_name(&self) -> String {
-        if let Some(ref f) = self.telemetry.fan {
-            if f.mode.contains("Max") || f.mode.contains("Turbo") {
-                return "sensors-fan-symbolic".to_string();
-            }
+        if self.fan_is_turbo {
+            return "sensors-fan-symbolic".to_string();
         }
-        if self.telemetry.power.ac_online {
+        if self.ac_online {
             "battery-charging-symbolic".to_string()
-        } else if self.telemetry.power.battery_percent <= 20 {
+        } else if self.battery_percent <= 20 {
             "battery-caution-symbolic".to_string()
-        } else if self.telemetry.power.battery_percent <= 50 {
+        } else if self.battery_percent <= 50 {
             "battery-low-symbolic".to_string()
         } else {
             "battery-good-symbolic".to_string()
@@ -61,15 +81,17 @@ impl Tray for OpTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        let is_d3 = self.telemetry.gpu.is_d3cold;
+        // 100% On-Demand: Query live hardware telemetry only when user hovers mouse
+        let telem = TelemetryCollector::collect();
+        let is_d3 = telem.gpu.is_d3cold;
         let gpu_str = if is_d3 { "D3cold (0.0W Sleep)" } else { "D0 (Active)" };
-        let (cpu_rpm, gpu_rpm, fan_mode) = if let Some(ref f) = self.telemetry.fan {
+        let (cpu_rpm, gpu_rpm, fan_mode) = if let Some(ref f) = telem.fan {
             (f.cpu_rpm, f.gpu_rpm, f.mode.as_str())
         } else {
             (0, 0, "Unknown")
         };
 
-        let pwr = &self.telemetry.power;
+        let pwr = &telem.power;
         let runtime_str = pwr.est_time_str();
         let energy_str = pwr.energy_summary_str();
 
@@ -84,12 +106,12 @@ impl Tray for OpTray {
                 energy_str,
                 pwr.discharge_watts,
                 runtime_str,
-                self.telemetry.cpu_temp_c,
+                telem.cpu_temp_c,
                 gpu_str,
                 fan_mode,
                 cpu_rpm,
                 gpu_rpm,
-                self.telemetry.display_hz
+                telem.display_hz
             ),
         }
     }
@@ -102,8 +124,10 @@ impl Tray for OpTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        // 100% On-Demand: Query live hardware telemetry only when user opens menu
+        let telem = TelemetryCollector::collect();
         let mut items: Vec<MenuItem<Self>> = Vec::new();
-        let pwr = &self.telemetry.power;
+        let pwr = &telem.power;
 
         // 1. Header info items
         items.push(
@@ -146,7 +170,7 @@ impl Tray for OpTray {
                     let _ = PowerController::set_dial(1);
                     let _ = DisplayController::set_refresh_rate("40");
                     let _ = FanController::set_silent();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -159,7 +183,7 @@ impl Tray for OpTray {
                     let _ = PowerController::set_dial(5);
                     let _ = DisplayController::set_refresh_rate("auto");
                     let _ = FanController::set_auto();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -171,7 +195,7 @@ impl Tray for OpTray {
                 activate: Box::new(|this: &mut Self| {
                     let _ = PowerController::set_dial(6);
                     let _ = DisplayController::set_refresh_rate("60");
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -183,7 +207,7 @@ impl Tray for OpTray {
                 activate: Box::new(|this: &mut Self| {
                     let _ = PowerController::set_dial(10);
                     let _ = DisplayController::set_refresh_rate("60");
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -195,14 +219,14 @@ impl Tray for OpTray {
         // 1-10 Levels
         for cfg in &DIAL_CONFIGS {
             let lvl = cfg.level;
-            let is_cur = self.telemetry.power.level == Some(lvl);
+            let is_cur = telem.power.level == Some(lvl);
             power_items.push(
                 CheckmarkItem {
                     label: format!("Level {}: {} ({})", lvl, cfg.name, cfg.est_watts),
                     checked: is_cur,
                     activate: Box::new(move |this: &mut Self| {
                         let _ = PowerController::set_dial(lvl);
-                        this.refresh();
+                        let _ = this.update_power_state();
                     }),
                     ..Default::default()
                 }
@@ -220,8 +244,8 @@ impl Tray for OpTray {
         );
 
         // 3. Dual Active Fans Submenu
-        let cur_fan_mode = self.telemetry.fan.as_ref().map(|f| f.mode.as_str()).unwrap_or("auto");
-        let (cpu_rpm, gpu_rpm) = if let Some(ref f) = self.telemetry.fan {
+        let cur_fan_mode = telem.fan.as_ref().map(|f| f.mode.as_str()).unwrap_or("auto");
+        let (cpu_rpm, gpu_rpm) = if let Some(ref f) = telem.fan {
             (f.cpu_rpm, f.gpu_rpm)
         } else {
             (0, 0)
@@ -240,7 +264,7 @@ impl Tray for OpTray {
                 checked: cur_fan_mode.contains("Auto"),
                 activate: Box::new(|this: &mut Self| {
                     let _ = FanController::set_auto();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -250,7 +274,7 @@ impl Tray for OpTray {
                 checked: cur_fan_mode.contains("Silent") || cur_fan_mode.contains("0%"),
                 activate: Box::new(|this: &mut Self| {
                     let _ = FanController::set_silent();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -260,7 +284,7 @@ impl Tray for OpTray {
                 checked: cur_fan_mode.contains("Max") || cur_fan_mode.contains("Turbo"),
                 activate: Box::new(|this: &mut Self| {
                     let _ = FanController::set_max();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -277,14 +301,14 @@ impl Tray for OpTray {
         );
 
         // 4. Display Refresh Rate Submenu
-        let cur_hz = &self.telemetry.display_hz;
+        let cur_hz = &telem.display_hz;
         let display_items = vec![
             CheckmarkItem {
                 label: "🔋 40 Hz (Battery Saver Mode)".to_string(),
                 checked: cur_hz == "40",
                 activate: Box::new(|this: &mut Self| {
                     let _ = DisplayController::set_refresh_rate("40");
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -294,7 +318,7 @@ impl Tray for OpTray {
                 checked: cur_hz == "60",
                 activate: Box::new(|this: &mut Self| {
                     let _ = DisplayController::set_refresh_rate("60");
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -303,7 +327,7 @@ impl Tray for OpTray {
                 label: "🔄 Auto Mode (40Hz on Battery / 60Hz on AC)".to_string(),
                 activate: Box::new(|this: &mut Self| {
                     let _ = DisplayController::set_refresh_rate("auto");
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
@@ -320,7 +344,7 @@ impl Tray for OpTray {
         );
 
         // 5. Discrete GPU Submenu
-        let is_d3 = self.telemetry.gpu.is_d3cold;
+        let is_d3 = telem.gpu.is_d3cold;
         let gpu_state_label = if is_d3 {
             "💤 State: D3cold (0.0W Power Cut)"
         } else {
@@ -335,7 +359,7 @@ impl Tray for OpTray {
             }
             .into(),
             StandardItem {
-                label: format!("Active Compute Apps: {}", self.telemetry.gpu.active_processes.len()),
+                label: format!("Active Compute Apps: {}", telem.gpu.active_processes.len()),
                 enabled: false,
                 ..Default::default()
             }
@@ -345,7 +369,7 @@ impl Tray for OpTray {
                 label: "🛡️ Force Clean to D3cold (Cut GPU Power to 0.0W)".to_string(),
                 activate: Box::new(|this: &mut Self| {
                     let _ = GpuController::clean_sleep();
-                    this.refresh();
+                    let _ = this.update_power_state();
                 }),
                 ..Default::default()
             }
