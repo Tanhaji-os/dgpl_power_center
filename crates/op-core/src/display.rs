@@ -11,21 +11,7 @@ impl DisplayController {
 
     /// Read current refresh rate (e.g. "60", "40", or "unknown")
     pub fn get_refresh_rate() -> String {
-        // Query kscreen-doctor directly
-        if let Ok(output) = Command::new("kscreen-doctor").arg("-o").output() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for line in stdout.lines() {
-                if line.contains("1920x1080@") && line.contains('*') {
-                    if line.contains("@40.00*") || line.contains("@40*") {
-                        return "40".to_string();
-                    } else if line.contains("@60.00*") || line.contains("@60*") {
-                        return "60".to_string();
-                    }
-                }
-            }
-        }
-
-        // Fallback to rate file
+        // Fast path: Check persisted rate file first (<1µs, zero CPU overhead)
         if let Ok(val) = fs::read_to_string(Self::RATE_PATH) {
             let t = val.trim();
             if t == "40" || t == "60" {
@@ -36,6 +22,22 @@ impl DisplayController {
             let t = val.trim();
             if t == "40" || t == "60" {
                 return t.to_string();
+            }
+        }
+
+        // Slow fallback: Query kscreen-doctor only when cache file is absent
+        if let Ok(output) = Command::new("kscreen-doctor").arg("-o").output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                if line.contains("1920x1080@") && line.contains('*') {
+                    if line.contains("@40.00*") || line.contains("@40*") {
+                        let _ = fs::write(Self::RATE_PATH, "40");
+                        return "40".to_string();
+                    } else if line.contains("@60.00*") || line.contains("@60*") {
+                        let _ = fs::write(Self::RATE_PATH, "60");
+                        return "60".to_string();
+                    }
+                }
             }
         }
 
