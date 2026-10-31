@@ -46,8 +46,8 @@ pub fn run_dashboard() -> Result<(), Box<dyn std::error::Error>> {
     res
 }
 
-fn run_loop<B: ratatui::backend::Backend>(
-    terminal: &mut Terminal<B>,
+fn run_loop(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     app: &mut App,
     tick_rate: Duration,
     last_tick: &mut Instant,
@@ -110,12 +110,12 @@ fn run_loop<B: ratatui::backend::Backend>(
                     if let MouseEventKind::Down(MouseButton::Left) = mouse_event.kind {
                         // Click on Header Exit button (top right: row 1-3, right 25 cols)
                         // or click on Quick Controls exit row (bottom 5 rows)
-                        let term_size = terminal.size()?;
-                        if mouse_event.row <= 3 && mouse_event.column >= term_size.width.saturating_sub(25) {
+                        let (term_w, term_h) = crossterm::terminal::size().unwrap_or((80, 24));
+                        if mouse_event.row <= 3 && mouse_event.column >= term_w.saturating_sub(25) {
                             app.running = false;
                             break;
                         }
-                        if mouse_event.row >= term_size.height.saturating_sub(5) {
+                        if mouse_event.row >= term_h.saturating_sub(5) {
                             app.running = false;
                             break;
                         }

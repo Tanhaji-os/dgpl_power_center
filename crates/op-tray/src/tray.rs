@@ -419,10 +419,10 @@ impl Tray for OpTray {
         // 6. Interactive Cockpit & Tuning
         items.push(
             StandardItem {
-                label: "🖼️  Open Desktop GUI Window (PyQt6 Liquid-Glass)".to_string(),
+                label: "🖼️  Open Desktop GUI Window (Native Slint)".to_string(),
                 activate: Box::new(|_| {
-                    let _ = Command::new("python3")
-                        .arg("/save_data/projects/op_llm_run/orchestrator/power_widget.py")
+                    let _ = Command::new("op")
+                        .arg("gui")
                         .spawn();
                 }),
                 ..Default::default()

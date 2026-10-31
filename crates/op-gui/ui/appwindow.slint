@@ -1,0 +1,480 @@
+import { Button, Slider, HorizontalBox, VerticalBox, ScrollView } from "std-widgets.slint";
+
+component GlassCard inherits Rectangle {
+    in property <string> title: "";
+    in property <color> accent_color: #00e5ff;
+    
+    background: #141724ee;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #262c40;
+    clip: true;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        if root.title != "": HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 3px;
+                height: 14px;
+                background: root.accent_color;
+                border-radius: 1.5px;
+            }
+            Text {
+                text: root.title;
+                font-size: 11px;
+                font-weight: 700;
+                color: #8c96b5;
+                letter-spacing: 0.5px;
+            }
+        }
+
+        @children
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> text: "";
+    in property <color> btn_color: #1e2336;
+    in property <color> text_color: #ffffff;
+    in property <bool> is_active: false;
+    callback clicked();
+
+    background: root.is_active ? #00e5ff22 : (touch.has-hover ? #2a314d : root.btn_color);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.is_active ? #00e5ff : (touch.has-hover ? #3d476e : #2b3350);
+    height: 36px;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 600;
+        color: root.is_active ? #00e5ff : root.text_color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "👑 OP Workstation Control Center";
+    preferred-width: 660px;
+    preferred-height: 740px;
+    min-width: 580px;
+    min-height: 680px;
+    background: #0b0d14;
+
+    in-out property <string> power_source_text: "🔋 On Battery Power";
+    in-out property <color> power_source_color: #00e676;
+    in-out property <string> battery_percent_str: "60%";
+    in-out property <string> battery_energy_str: "25.8 / 43.2 Wh";
+    in-out property <string> discharge_watts_str: "7.7 W";
+    in-out property <string> est_time_str: "Est. 3h 20m remaining";
+
+    in-out property <string> cpu_temp_str: "48.2 °C";
+    in-out property <string> cpu_freq_str: "1397 MHz";
+    in-out property <string> cpu_max_freq_str: "1500 MHz";
+    in-out property <string> cpu_epp_str: "power";
+
+    in-out property <string> fan_mode_str: "Dynamic Auto";
+    in-out property <string> fan_speeds_str: "CPU 0 RPM · GPU 0 RPM";
+
+    in-out property <string> gpu_status_str: "D3cold (0.0W Sleep)";
+    in-out property <color> gpu_color: #00e676;
+    in-out property <string> display_hz_str: "40 Hz";
+
+    in-out property <int> dial_level: 1;
+    in-out property <string> dial_name_str: "Ultra-Eco";
+    in-out property <string> dial_watts_str: "< 3.0W target";
+    in-out property <string> banner_text: "System healthy · 60 FPS tuning active";
+
+    callback set_dial_level(int);
+    callback set_fan_mode(string);
+    callback set_display_hz(string);
+    callback clean_gpu_sleep();
+    callback apply_system_tune();
+    callback close_window();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        // 1. Header Bar
+        HorizontalLayout {
+            height: 48px;
+            spacing: 12px;
+
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "👑 OP WORKSTATION CONTROL CENTER";
+                    font-size: 15px;
+                    font-weight: 800;
+                    color: #ffffff;
+                    letter-spacing: 0.8px;
+                }
+                Text {
+                    text: "AMD Ryzen 5 7535HS · RTX 2050 Mobile · Arch Linux";
+                    font-size: 11px;
+                    color: #6c789c;
+                }
+            }
+
+            Rectangle { } // Spacer
+
+            // Power source badge
+            Rectangle {
+                width: 140px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.power_source_color.transparentize(85%);
+                border-width: 1px;
+                border-color: root.power_source_color;
+                y: (parent.height - self.height) / 2;
+
+                Text {
+                    text: root.power_source_text;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: root.power_source_color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Close button
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: close_touch.has-hover ? #ff525233 : #1e2336;
+                border-width: 1px;
+                border-color: close_touch.has-hover ? #ff5252 : #2b3350;
+                y: (parent.height - self.height) / 2;
+
+                close_touch := TouchArea {
+                    clicked => { root.close_window(); }
+                }
+
+                Text {
+                    text: "✕";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: close_touch.has-hover ? #ff5252 : #8c96b5;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // 2. Telemetry Row 1 (Battery & CPU)
+        HorizontalLayout {
+            height: 120px;
+            spacing: 12px;
+
+            // Battery Card
+            GlassCard {
+                title: "BATTERY & ACTIVE POWER";
+                accent_color: root.power_source_color;
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: root.battery_percent_str;
+                            font-size: 24px;
+                            font-weight: 800;
+                            color: root.power_source_color;
+                        }
+                        Text {
+                            text: root.battery_energy_str;
+                            font-size: 11px;
+                            color: #a0aec0;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: root.discharge_watts_str;
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: #ffffff;
+                        }
+                        Text {
+                            text: root.est_time_str;
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: #00e5ff;
+                        }
+                    }
+                }
+            }
+
+            // CPU Thermals Card
+            GlassCard {
+                title: "CPU THERMALS & GOVERNOR";
+                accent_color: #ffab00;
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: root.cpu_temp_str;
+                            font-size: 24px;
+                            font-weight: 800;
+                            color: #ffab00;
+                        }
+                        Text {
+                            text: "EPP: " + root.cpu_epp_str;
+                            font-size: 11px;
+                            color: #00e5ff;
+                            font-weight: 600;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: "Cur: " + root.cpu_freq_str;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: #ffffff;
+                        }
+                        Text {
+                            text: "Cap: " + root.cpu_max_freq_str;
+                            font-size: 11px;
+                            color: #8c96b5;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Telemetry Row 2 (Fans & GPU/Display)
+        HorizontalLayout {
+            height: 100px;
+            spacing: 12px;
+
+            // Fans Card
+            GlassCard {
+                title: "DUAL ACTIVE FANS";
+                accent_color: #7c4dff;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.fan_mode_str;
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: #ffffff;
+                    }
+                    Text {
+                        text: root.fan_speeds_str;
+                        font-size: 11px;
+                        color: #b388ff;
+                        font-weight: 600;
+                    }
+                }
+            }
+
+            // GPU & Display Card
+            GlassCard {
+                title: "NVIDIA RTX 2050 & DISPLAY";
+                accent_color: root.gpu_color;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.gpu_status_str;
+                        font-size: 14px;
+                        font-weight: 700;
+                        color: root.gpu_color;
+                    }
+                    Text {
+                        text: "Panel Refresh: " + root.display_hz_str + (root.display_hz_str == "40" ? " (Eco Saver)" : " (60 FPS)");
+                        font-size: 11px;
+                        color: #00e5ff;
+                        font-weight: 600;
+                    }
+                }
+            }
+        }
+
+        // 4. Power Scaling Dial Section (1-10 Slider & Presets)
+        GlassCard {
+            title: "POWER SCALING DIAL (1–10 PRECISION CURVE)";
+            accent_color: #00e5ff;
+
+            VerticalLayout {
+                spacing: 10px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Level " + root.dial_level + ": " + root.dial_name_str;
+                        font-size: 15px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    Rectangle { }
+                    Text {
+                        text: root.dial_watts_str;
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: #00e5ff;
+                    }
+                }
+
+                Slider {
+                    minimum: 1;
+                    maximum: 10;
+                    value: root.dial_level;
+                    changed(val) => {
+                        root.set_dial_level(Math.round(val));
+                    }
+                }
+
+                // Quick Presets
+                HorizontalLayout {
+                    spacing: 8px;
+                    ActionButton {
+                        text: "🌙 Ultra-Eco (1)";
+                        is_active: root.dial_level == 1;
+                        clicked => { root.set_dial_level(1); }
+                    }
+                    ActionButton {
+                        text: "🍃 Eco Default (5)";
+                        is_active: root.dial_level == 5;
+                        clicked => { root.set_dial_level(5); }
+                    }
+                    ActionButton {
+                        text: "⚡ Perf Light (6)";
+                        is_active: root.dial_level == 6;
+                        clicked => { root.set_dial_level(6); }
+                    }
+                    ActionButton {
+                        text: "🚀 AC Max (10)";
+                        is_active: root.dial_level == 10;
+                        clicked => { root.set_dial_level(10); }
+                    }
+                }
+            }
+        }
+
+        // 5. Hardware Controls (Fans, Display, GPU, Tune)
+        GlassCard {
+            title: "HARDWARE OVERRIDES & OPTIMIZERS";
+            accent_color: #00e676;
+
+            VerticalLayout {
+                spacing: 10px;
+
+                // Fan Modes
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Fans:";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #8c96b5;
+                        vertical-alignment: center;
+                        width: 50px;
+                    }
+                    ActionButton {
+                        text: "🔄 Dynamic Auto";
+                        clicked => { root.set_fan_mode("auto"); }
+                    }
+                    ActionButton {
+                        text: "🤫 Silent (0 RPM)";
+                        clicked => { root.set_fan_mode("silent"); }
+                    }
+                    ActionButton {
+                        text: "🌪️ Max Turbo";
+                        clicked => { root.set_fan_mode("max"); }
+                    }
+                }
+
+                // Display Hz
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Panel:";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #8c96b5;
+                        vertical-alignment: center;
+                        width: 50px;
+                    }
+                    ActionButton {
+                        text: "🔋 40 Hz Mode";
+                        is_active: root.display_hz_str == "40";
+                        clicked => { root.set_display_hz("40"); }
+                    }
+                    ActionButton {
+                        text: "⚡ 60 Hz Mode";
+                        is_active: root.display_hz_str == "60";
+                        clicked => { root.set_display_hz("60"); }
+                    }
+                    ActionButton {
+                        text: "🔄 Auto Sync";
+                        clicked => { root.set_display_hz("auto"); }
+                    }
+                }
+
+                // GPU D3cold & Workstation Tune
+                HorizontalLayout {
+                    spacing: 8px;
+                    ActionButton {
+                        text: "🛡️ Force Clean GPU to D3cold (0.0W)";
+                        btn_color: #2e1a38;
+                        text_color: #e040fb;
+                        clicked => { root.clean_gpu_sleep(); }
+                    }
+                    ActionButton {
+                        text: "🚀 Apply 60 FPS Mac-Smooth Tuning";
+                        btn_color: #1a2c38;
+                        text_color: #00e5ff;
+                        clicked => { root.apply_system_tune(); }
+                    }
+                }
+            }
+        }
+
+        // 6. Bottom Banner / Status Line
+        Rectangle {
+            height: 30px;
+            background: #14172488;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #1e2336;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                alignment: center;
+                Text {
+                    text: root.banner_text;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #8c96b5;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+

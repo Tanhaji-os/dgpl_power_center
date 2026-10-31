@@ -153,13 +153,9 @@ fn main() {
             }
         }
         Some(Commands::Gui) | Some(Commands::Widget) => {
-            println!("🖼️  Launching Liquid-Glass Desktop GUI Control Center...");
-            let script_path = format!("{}/orchestrator/power_widget.py", PROJECT_DIR);
-            let status = Command::new("python3")
-                .arg(&script_path)
-                .status();
-            if let Err(e) = status {
-                eprintln!("Error launching GUI widget: {}", e);
+            println!("🖼️  Launching Native Slint Liquid-Glass Control Center...");
+            if let Err(e) = op_gui::run_gui() {
+                eprintln!("Error running GUI: {}", e);
                 std::process::exit(1);
             }
         }
