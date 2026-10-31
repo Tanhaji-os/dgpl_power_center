@@ -63,10 +63,13 @@ enum Commands {
     /// Launch interactive terminal dashboard (TUI)
     Tui,
 
-    /// Launch native KDE StatusNotifierItem tray daemon (<3MB RAM)
+    /// Launch native KDE StatusNotifierItem tray daemon (<2MB RAM)
     Tray,
 
-    /// Launch Control Center applet (native Rust tray daemon)
+    /// Launch Liquid-Glass Desktop GUI Control Center (PyQt6 window)
+    Gui,
+
+    /// Launch Control Center applet (alias for Gui)
     Widget,
 
     /// Start local LLM engine ('spark', 'ollama', or 'hybrid')
@@ -143,9 +146,20 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some(Commands::Tray) | Some(Commands::Widget) => {
+        Some(Commands::Tray) => {
             if let Err(e) = op_tray::run_tray_daemon() {
                 eprintln!("Error running tray daemon: {}", e);
+                std::process::exit(1);
+            }
+        }
+        Some(Commands::Gui) | Some(Commands::Widget) => {
+            println!("🖼️  Launching Liquid-Glass Desktop GUI Control Center...");
+            let script_path = format!("{}/orchestrator/power_widget.py", PROJECT_DIR);
+            let status = Command::new("python3")
+                .arg(&script_path)
+                .status();
+            if let Err(e) = status {
+                eprintln!("Error launching GUI widget: {}", e);
                 std::process::exit(1);
             }
         }

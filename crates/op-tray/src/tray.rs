@@ -1,4 +1,6 @@
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use ksni::{
     menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu},
     ToolTip, Tray,
@@ -7,6 +9,8 @@ use op_core::{
     DisplayController, FanController, GpuController, PowerController,
     TelemetryCollector, DIAL_CONFIGS,
 };
+
+static LAST_HOVER_EPOCH_MS: AtomicU64 = AtomicU64::new(0);
 
 pub struct OpTray {
     pub ac_online: bool,
@@ -27,6 +31,29 @@ impl OpTray {
             battery_percent,
             fan_is_turbo,
         }
+    }
+
+    /// Mark user hover/inspection active and wake up the event loop for live 1Hz updates
+    pub fn mark_hover_active() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        LAST_HOVER_EPOCH_MS.store(now, Ordering::Relaxed);
+        crate::wake_up_loop();
+    }
+
+    /// Check if user has actively hovered/inspected the tray within the last 4 seconds
+    pub fn is_hover_active() -> bool {
+        let last = LAST_HOVER_EPOCH_MS.load(Ordering::Relaxed);
+        if last == 0 {
+            return false;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        now.saturating_sub(last) < 4000
     }
 
     /// Refresh cached power state for icon display; returns true if icon state changed
@@ -55,7 +82,7 @@ impl OpTray {
 }
 
 impl Tray for OpTray {
-    const MENU_ON_ACTIVATE: bool = false;
+    const MENU_ON_ACTIVATE: bool = true;
 
     fn id(&self) -> String {
         "op-power-tray".to_string()
@@ -81,6 +108,7 @@ impl Tray for OpTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
+        Self::mark_hover_active();
         // 100% On-Demand: Query live hardware telemetry only when user hovers mouse
         let telem = TelemetryCollector::collect();
         let is_d3 = telem.gpu.is_d3cold;
@@ -124,6 +152,7 @@ impl Tray for OpTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        Self::mark_hover_active();
         // 100% On-Demand: Query live hardware telemetry only when user opens menu
         let telem = TelemetryCollector::collect();
         let mut items: Vec<MenuItem<Self>> = Vec::new();
@@ -388,6 +417,19 @@ impl Tray for OpTray {
         items.push(MenuItem::Separator);
 
         // 6. Interactive Cockpit & Tuning
+        items.push(
+            StandardItem {
+                label: "🖼️  Open Desktop GUI Window (PyQt6 Liquid-Glass)".to_string(),
+                activate: Box::new(|_| {
+                    let _ = Command::new("python3")
+                        .arg("/save_data/projects/op_llm_run/orchestrator/power_widget.py")
+                        .spawn();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+
         items.push(
             StandardItem {
                 label: "🖥️  Open TUI Cockpit (Ratatui 60 FPS)".to_string(),

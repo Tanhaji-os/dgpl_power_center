@@ -24,7 +24,12 @@ pub fn render(frame: &mut Frame, app: &App) {
         ])
         .split(size);
 
-    // 1. Header
+    // 1. Header with integrated [ ❌ Exit Dashboard ] button
+    let header_chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Min(40), Constraint::Length(26)])
+        .split(chunks[0]);
+
     let header_text = vec![
         Line::from(vec![
             Span::styled("👑 OP POWER TUI", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
@@ -36,7 +41,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         ]),
         Line::from(vec![
             Span::styled("Platform: ", Style::default().fg(Color::DarkGray)),
-            Span::styled("AMD Ryzen 5 7535HS | NVIDIA RTX 2050 Mobile | Arch Linux (Wayland)", Style::default().fg(Color::Gray)),
+            Span::styled("AMD Ryzen 5 7535HS | NVIDIA RTX 2050 Mobile | Arch Linux", Style::default().fg(Color::Gray)),
         ]),
     ];
     let header = Paragraph::new(header_text)
@@ -46,7 +51,24 @@ pub fn render(frame: &mut Frame, app: &App) {
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(Color::Cyan)),
         );
-    frame.render_widget(header, chunks[0]);
+    frame.render_widget(header, header_chunks[0]);
+
+    let exit_button_text = vec![
+        Line::from(vec![
+            Span::styled(" ❌ QUIT / EXIT [Q] ", Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(vec![
+            Span::styled("Press Q, Esc, Ctrl+C", Style::default().fg(Color::LightRed)),
+        ]),
+    ];
+    let exit_btn = Paragraph::new(exit_button_text)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Red)),
+        );
+    frame.render_widget(exit_btn, header_chunks[1]);
 
     // 2. Metrics Row 1 (Battery & CPU)
     let row1_chunks = Layout::default()
@@ -256,8 +278,8 @@ pub fn render(frame: &mut Frame, app: &App) {
             Span::raw("Clean GPU to D3cold (0W)"),
         ]),
         Line::from(vec![
-            Span::styled("[Q / Esc] ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-            Span::raw("Exit TUI Dashboard cleanly back to shell"),
+            Span::styled("[Q / Esc / Ctrl+C / Click] ", Style::default().fg(Color::White).bg(Color::Red).add_modifier(Modifier::BOLD)),
+            Span::styled(" EXIT TUI DASHBOARD CLEANLY BACK TO SHELL", Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD)),
         ]),
     ];
 
