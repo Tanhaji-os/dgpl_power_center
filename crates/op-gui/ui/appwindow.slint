@@ -195,6 +195,7 @@ export component AppWindow inherits Window {
     in-out property <string> discharge_watts_str: "7.7 W";
     in-out property <color> discharge_watts_color: #ffffff;
     in-out property <string> est_time_str: "Est. 3h 20m remaining";
+    in-out property <string> battery_end_time_str: "Empty at ~--:--";
 
     in-out property <string> cpu_temp_str: "48.2 °C";
     in-out property <color> cpu_temp_color: #00e676;
@@ -217,6 +218,7 @@ export component AppWindow inherits Window {
     in-out property <string> dial_name_str: "Ultra-Eco";
     in-out property <string> dial_freq_str: "1.50 GHz";
     in-out property <string> dial_watts_str: "< 3.0W target";
+    in-out property <string> power_policy_str: "auto";
 
     in-out property <int> fan_slider_pct: 0;
     in-out property <bool> fan_is_auto: true;
@@ -228,6 +230,7 @@ export component AppWindow inherits Window {
     in-out property <string> banner_text: "System healthy · 60 FPS tuning active";
 
     callback dial_selected(int);
+    callback set_power_policy(string);
     callback fan_slider_changed(int);
     callback set_fan_mode(string);
     callback set_display_hz(string);
@@ -344,10 +347,10 @@ export component AppWindow inherits Window {
                             }
                             VerticalLayout {
                                 alignment: center;
-                                spacing: 4px;
+                                spacing: 2px;
                                 Text {
                                     text: root.discharge_watts_str;
-                                    font-size: 16px;
+                                    font-size: 15px;
                                     font-weight: 700;
                                     color: root.discharge_watts_color;
                                 }
@@ -356,6 +359,13 @@ export component AppWindow inherits Window {
                                     font-size: 11px;
                                     font-weight: 600;
                                     color: #00e5ff;
+                                }
+                                Text {
+                                    text: (root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown") ? ("⏱️ " + root.battery_end_time_str) : "";
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    color: #ffab00;
+                                    visible: (root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown");
                                 }
                             }
                         }
@@ -456,7 +466,7 @@ export component AppWindow inherits Window {
                                 color: root.gpu_color;
                             }
                             Text {
-                                text: "Panel Refresh: " + root.display_hz_str + " Hz" + (root.display_mode_str == "auto" ? " (Auto Policy · " + (root.power_source_text == "⚡ AC Connected" ? "60Hz" : "40Hz") + ")" : " (Manual Fixed)");
+                                text: "Panel Refresh: " + root.display_hz_str + " Hz (" + (root.display_mode_str == "auto" ? "Auto Sync · 40Hz Bat / 60Hz AC" : "Manual Fixed") + ")";
                                 font-size: 11px;
                                 color: root.display_mode_str == "auto" ? #00e676 : #00e5ff;
                                 font-weight: 600;
@@ -475,10 +485,10 @@ export component AppWindow inherits Window {
 
                         // YouTube-style Floating Scrubber Preview Bubble
                         PreviewBubble {
-                            main_text: "Level " + root.dial_level + ": " + root.dial_name_str;
+                            main_text: "Level " + root.dial_level + ": " + root.dial_name_str + (root.power_policy_str == "auto" ? " (Auto Policy)" : " (Manual Lock)");
                             sub_text: "Target: " + root.dial_freq_str + " · EPP: " + root.cpu_epp_str;
-                            badge_text: root.dial_watts_str;
-                            accent_color: root.dial_level >= 9 ? #ff5252 : (root.dial_level >= 6 ? #00e5ff : #00e676);
+                            badge_text: (root.power_policy_str == "auto" ? "🔄 Auto Sync · " : "") + root.dial_watts_str;
+                            accent_color: root.power_policy_str == "auto" ? #00e676 : (root.dial_level >= 9 ? #ff5252 : (root.dial_level >= 6 ? #00e5ff : #00e676));
                         }
 
                         // Precision Slider
@@ -511,31 +521,41 @@ export component AppWindow inherits Window {
                             DialTick { lvl: 10; label: "4.55G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(10); } }
                         }
 
-                        // Quick Presets
+                        // Quick Presets & Auto Sync Policy
                         HorizontalLayout {
                             spacing: 8px;
                             ActionButton {
-                                text: "🌙 Ultra-Eco (1)";
-                                is_active: root.dial_level == 1;
+                                text: (root.power_policy_str == "auto") ? (root.power_source_text == "⚡ AC Connected" ? "🔄 Auto (10 Live)" : "🔄 Auto (1 Live)") : "🔄 Auto Power (AC:10/Bat:1)";
+                                is_active: root.power_policy_str == "auto";
                                 active_color: #00e676;
+                                clicked => { root.set_power_policy("auto"); }
+                            }
+                            ActionButton {
+                                text: (root.power_policy_str == "auto" && root.dial_level == 1) ? "🌙 Ultra-Eco (Live)" : "🌙 Ultra-Eco (1)";
+                                is_active: root.power_policy_str == "manual" && root.dial_level == 1;
+                                active_color: #00e676;
+                                is_current_hw: root.power_policy_str == "auto" && root.dial_level == 1;
+                                current_hw_color: #ffab00;
                                 clicked => { root.dial_selected(1); }
                             }
                             ActionButton {
                                 text: "🍃 Eco Default (5)";
-                                is_active: root.dial_level == 5;
+                                is_active: root.power_policy_str == "manual" && root.dial_level == 5;
                                 active_color: #00e676;
                                 clicked => { root.dial_selected(5); }
                             }
                             ActionButton {
                                 text: "⚡ Perf Light (6)";
-                                is_active: root.dial_level == 6;
+                                is_active: root.power_policy_str == "manual" && root.dial_level == 6;
                                 active_color: #00e5ff;
                                 clicked => { root.dial_selected(6); }
                             }
                             ActionButton {
-                                text: "🚀 AC Max (10)";
-                                is_active: root.dial_level == 10;
+                                text: (root.power_policy_str == "auto" && root.dial_level == 10) ? "🚀 AC Max (Live)" : "🚀 AC Max (10)";
+                                is_active: root.power_policy_str == "manual" && root.dial_level == 10;
                                 active_color: #ff5252;
+                                is_current_hw: root.power_policy_str == "auto" && root.dial_level == 10;
+                                current_hw_color: #ffab00;
                                 clicked => { root.dial_selected(10); }
                             }
                         }
@@ -628,7 +648,7 @@ export component AppWindow inherits Window {
                                 width: 50px;
                             }
                             ActionButton {
-                                text: (root.display_mode_str == "auto" && root.display_hz_str == "40") ? "🔋 40 Hz (Live)" : "🔋 40 Hz Mode";
+                                text: (root.display_mode_str == "auto" && root.display_hz_str == "40") ? "🔋 40 Hz (Live)" : "🔋 40 Hz (Manual)";
                                 is_active: root.display_mode_str == "40";
                                 active_color: #00e5ff;
                                 is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "40";
@@ -636,7 +656,7 @@ export component AppWindow inherits Window {
                                 clicked => { root.set_display_hz("40"); }
                             }
                             ActionButton {
-                                text: (root.display_mode_str == "auto" && root.display_hz_str == "60") ? "⚡ 60 Hz (Live)" : "⚡ 60 Hz Mode";
+                                text: (root.display_mode_str == "auto" && root.display_hz_str == "60") ? "⚡ 60 Hz (Live)" : "⚡ 60 Hz (Manual)";
                                 is_active: root.display_mode_str == "60";
                                 active_color: #00e5ff;
                                 is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "60";
@@ -644,7 +664,7 @@ export component AppWindow inherits Window {
                                 clicked => { root.set_display_hz("60"); }
                             }
                             ActionButton {
-                                text: root.display_mode_str == "auto" ? "🔄 Auto (Selected)" : "🔄 Auto Sync";
+                                text: root.display_mode_str == "auto" ? "🔄 Auto Sync (Active)" : "🔄 Auto Sync (40Hz Bat / 60Hz AC)";
                                 is_active: root.display_mode_str == "auto";
                                 active_color: #00e676;
                                 clicked => { root.set_display_hz("auto"); }

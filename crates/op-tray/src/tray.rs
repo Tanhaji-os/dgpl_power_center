@@ -19,9 +19,11 @@ pub struct OpTray {
     pub fan_is_turbo: bool,
     pub dial_level: Option<u8>,
     pub dial_name: String,
+    pub power_policy: String,
     pub est_watts: String,
     pub discharge_watts: f32,
     pub est_time_str: String,
+    pub est_end_clock: String,
     pub energy_summary_str: String,
     pub cpu_temp_c: f32,
     pub display_hz: String,
@@ -42,9 +44,11 @@ impl OpTray {
             fan_is_turbo: false,
             dial_level: Some(5),
             dial_name: "Eco Default".to_string(),
+            power_policy: "auto".to_string(),
             est_watts: "~ 5.0W".to_string(),
             discharge_watts: 0.0,
             est_time_str: "Calculating...".to_string(),
+            est_end_clock: "Unknown".to_string(),
             energy_summary_str: "0.0 / 0.0 Wh".to_string(),
             cpu_temp_c: 45.0,
             display_hz: "60".to_string(),
@@ -97,10 +101,22 @@ impl OpTray {
         let is_d3 = telem.gpu.is_d3cold;
 
         let override_setting = DisplayController::get_override_setting();
+        let power_policy = PowerController::get_power_policy();
+
+        // Auto-sync power dial when AC transitions and power_policy is "auto" (Level 10 on AC / Level 1 on Battery)
+        if power_policy == "auto" && self.ac_online != pwr.ac_online {
+            let _ = PowerController::set_power_policy("auto");
+        }
+
+        // Auto-sync display refresh rate when AC transitions and override is "auto"
+        if override_setting == "auto" && self.ac_online != pwr.ac_online {
+            let _ = DisplayController::set_refresh_rate("auto");
+        }
 
         let changed = self.ac_online != pwr.ac_online
             || self.battery_percent != pwr.battery_percent
             || self.dial_level != pwr.level
+            || self.power_policy != power_policy
             || self.display_hz != telem.display_hz
             || self.display_override != override_setting
             || self.fan_is_turbo != fan_is_turbo
@@ -108,21 +124,18 @@ impl OpTray {
             || (self.discharge_watts - pwr.discharge_watts).abs() > 0.3
             || (self.cpu_temp_c - telem.cpu_temp_c).abs() > 1.0;
 
-        // Auto-sync display refresh rate when AC transitions and override is "auto"
-        if override_setting == "auto" && self.ac_online != pwr.ac_online {
-            let _ = DisplayController::set_refresh_rate("auto");
-        }
-
         self.ac_online = pwr.ac_online;
         self.battery_percent = pwr.battery_percent;
         self.fan_is_turbo = fan_is_turbo;
         self.dial_level = pwr.level;
         self.dial_name = pwr.level_name.clone();
+        self.power_policy = power_policy;
         self.est_watts = pwr.level
             .and_then(|l| DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.est_watts.to_string()))
             .unwrap_or_else(|| "~ 5.0W".to_string());
         self.discharge_watts = pwr.discharge_watts;
         self.est_time_str = pwr.est_time_str();
+        self.est_end_clock = pwr.est_end_clock.clone();
         self.energy_summary_str = pwr.energy_summary_str();
         self.cpu_temp_c = telem.cpu_temp_c;
         self.display_hz = telem.display_hz;
@@ -184,15 +197,7 @@ impl Tray for OpTray {
         if self.fan_is_turbo {
             return "sensors-fan-symbolic".to_string();
         }
-        if self.ac_online {
-            "battery-charging-symbolic".to_string()
-        } else if self.battery_percent <= 20 {
-            "battery-caution-symbolic".to_string()
-        } else if self.battery_percent <= 50 {
-            "battery-low-symbolic".to_string()
-        } else {
-            "battery-good-symbolic".to_string()
-        }
+        "preferences-system-power-symbolic".to_string()
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -200,24 +205,40 @@ impl Tray for OpTray {
         let gpu_str = if self.is_d3cold { "D3cold (0.0W Sleep)" } else { "D0 (Active)" };
         let lvl = self.dial_level.unwrap_or(5);
 
+        let time_line = if self.est_end_clock == "Fully Charged"
+            || self.est_end_clock == "AC Plugged In"
+            || self.est_end_clock == "Calculating..."
+            || self.est_end_clock.is_empty()
+        {
+            format!("⏱️ {}", self.est_time_str)
+        } else {
+            format!("⏱️ {} · {}", self.est_time_str, self.est_end_clock)
+        };
+
+        let display_mode_desc = if self.display_override == "auto" {
+            format!("{} Hz (Auto Sync: 40Hz Bat / 60Hz AC)", self.display_hz)
+        } else {
+            format!("{} Hz (Manual Lock)", self.display_hz)
+        };
+
         ToolTip {
             icon_name: self.icon_name(),
             icon_pixmap: Vec::new(),
             title: "👑 OP Workstation Cockpit".to_string(),
             description: format!(
-                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n⏱️ {}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM · {:.1} W)\n🖥️ Display: {} Hz",
+                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n{}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM · {:.1} W)\n🖥️ Display: {}",
                 lvl,
                 self.dial_name,
                 self.energy_summary_str,
                 self.discharge_watts,
-                self.est_time_str,
+                time_line,
                 self.cpu_temp_c,
                 gpu_str,
                 self.fan_mode,
                 self.cpu_rpm,
                 self.gpu_rpm,
                 self.fan_watts,
-                self.display_hz
+                display_mode_desc
             ),
         }
     }
@@ -250,13 +271,23 @@ impl Tray for OpTray {
             .into(),
         );
 
+        let header_time = if self.est_end_clock == "Fully Charged"
+            || self.est_end_clock == "AC Plugged In"
+            || self.est_end_clock == "Calculating..."
+            || self.est_end_clock.is_empty()
+        {
+            self.est_time_str.clone()
+        } else {
+            format!("{} ({})", self.est_time_str, self.est_end_clock)
+        };
+
         items.push(
             StandardItem {
                 label: format!(
                     "🔋 {} · {:.1} W · ⏱️ {}",
                     self.energy_summary_str,
                     self.discharge_watts,
-                    self.est_time_str
+                    header_time
                 ),
                 enabled: false,
                 ..Default::default()
@@ -268,6 +299,26 @@ impl Tray for OpTray {
 
         // 2. Power Scaling Dial Submenu
         let mut power_items: Vec<MenuItem<Self>> = Vec::new();
+
+        // 2a. Dynamic Auto Power Policy Checkmark
+        let is_auto_power = self.power_policy == "auto";
+        let auto_power_label = format!(
+            "🔄 Auto Power Sync (Level 10 on AC / Level 1 on Battery · Live: Level {})",
+            lvl
+        );
+        power_items.push(
+            CheckmarkItem {
+                label: auto_power_label,
+                checked: is_auto_power,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = PowerController::set_power_policy("auto");
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        power_items.push(MenuItem::Separator);
 
         // Quick presets
         power_items.push(
@@ -426,7 +477,7 @@ impl Tray for OpTray {
         let is_manual_60 = self.display_override == "60";
 
         let auto_label = format!(
-            "🔄 Auto Sync Mode (Currently: {} Hz on {})",
+            "🔄 Auto Sync Mode (Currently: {} Hz on {} · 40Hz Bat / 60Hz AC)",
             self.display_hz,
             if self.ac_online { "AC" } else { "Battery" }
         );
@@ -465,13 +516,15 @@ impl Tray for OpTray {
             .into(),
         ];
 
+        let display_submenu_label = if is_auto {
+            format!("🖥️  Display Refresh Rate ({} Hz · Auto Sync Active)", self.display_hz)
+        } else {
+            format!("🖥️  Display Refresh Rate ({} Hz · Manual Lock)", self.display_hz)
+        };
+
         items.push(
             SubMenu {
-                label: format!(
-                    "🖥️  Display Refresh Rate ({} Hz · {})",
-                    self.display_hz,
-                    if is_auto { "Auto" } else { "Manual" }
-                ),
+                label: display_submenu_label,
                 submenu: display_items,
                 ..Default::default()
             }

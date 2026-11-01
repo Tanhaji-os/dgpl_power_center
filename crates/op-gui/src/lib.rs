@@ -142,6 +142,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             app.set_discharge_watts_str(format!("{:.1} W", pwr.discharge_watts).into());
             app.set_discharge_watts_color(discharge_rate_color(pwr.discharge_watts, pwr.ac_online));
             app.set_est_time_str(pwr.est_time_str().into());
+            app.set_battery_end_time_str(pwr.est_end_clock.clone().into());
 
             // CPU with temperature-based gradations & glowing red alert (>82°C)
             let (cpu_col, cpu_alert) = cpu_temp_color(telem.cpu_temp_c);
@@ -205,6 +206,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
 
             // Power Dial
             let lvl = pwr.level.unwrap_or(5);
+            app.set_power_policy_str(pwr.power_policy.clone().into());
             app.set_dial_level(lvl as i32);
             app.set_dial_name_str(pwr.level_name.clone().into());
             app.set_dial_freq_str(dial_freq_str(lvl).into());
@@ -234,6 +236,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             if let Some(app) = app_weak.upgrade() {
+                app.set_power_policy_str("manual".into());
                 app.set_dial_level(l as i32);
                 let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
                 app.set_dial_name_str(name.into());
@@ -255,6 +258,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_dial_level(l as i32);
                         let telem = TelemetryCollector::collect();
                         let pwr = &telem.power;
+                        app.set_power_policy_str(pwr.power_policy.clone().into());
                         app.set_dial_name_str(pwr.level_name.clone().into());
                         app.set_dial_freq_str(dial_freq_str(l).into());
                         if (1..=10).contains(&l) {
@@ -265,6 +269,48 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         let override_setting = DisplayController::get_override_setting();
                         app.set_display_mode_str(override_setting.into());
                         app.set_display_hz_str(telem.display_hz.into());
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_power_policy(move |policy| {
+            let p = policy.to_string();
+            if let Some(app) = app_weak.upgrade() {
+                app.set_power_policy_str(p.clone().into());
+                let is_ac = PowerController::is_ac_online();
+                let target_lvl = if is_ac { 10 } else { 1 };
+                app.set_dial_level(target_lvl as i32);
+                let name = DIAL_CONFIGS[(target_lvl - 1) as usize].name;
+                app.set_dial_name_str(name.into());
+                app.set_dial_freq_str(dial_freq_str(target_lvl).into());
+                app.set_dial_watts_str(DIAL_CONFIGS[(target_lvl - 1) as usize].est_watts.into());
+                app.set_banner_text(format!("🔄 Switching to Auto Power Sync (Level {} on {})...", target_lvl, if is_ac { "AC" } else { "Battery" }).into());
+            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let _ = PowerController::set_power_policy(&p);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let telem = TelemetryCollector::collect();
+                        let pwr = &telem.power;
+                        let lvl = pwr.level.unwrap_or(1);
+                        app.set_power_policy_str(pwr.power_policy.clone().into());
+                        app.set_dial_level(lvl as i32);
+                        app.set_dial_name_str(pwr.level_name.clone().into());
+                        app.set_dial_freq_str(dial_freq_str(lvl).into());
+                        if (1..=10).contains(&lvl) {
+                            app.set_dial_watts_str(DIAL_CONFIGS[(lvl - 1) as usize].est_watts.into());
+                        }
+                        app.set_cpu_freq_str(format!("{} MHz", pwr.current_freq_mhz).into());
+                        app.set_cpu_epp_str(pwr.current_epp.clone().into());
+                        let override_setting = DisplayController::get_override_setting();
+                        app.set_display_mode_str(override_setting.into());
+                        app.set_display_hz_str(telem.display_hz.into());
+                        app.set_banner_text(format!("🔄 Auto Power Sync Active: Level {} ({} on {})", lvl, pwr.level_name, if pwr.ac_online { "AC" } else { "Battery" }).into());
                     }
                 });
             });

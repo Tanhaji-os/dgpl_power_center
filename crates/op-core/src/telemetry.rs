@@ -72,6 +72,7 @@ impl TelemetryCollector {
         let power = PowerController::get_status().unwrap_or(PowerStatus {
             level: None,
             level_name: "Unknown".to_string(),
+            power_policy: "auto".to_string(),
             battery_percent: 0,
             battery_status: "Unknown".to_string(),
             discharge_watts: 0.0,
@@ -82,6 +83,7 @@ impl TelemetryCollector {
             scaling_max_freq_mhz: 0,
             current_freq_mhz: 0,
             est_runtime_hours: 0.0,
+            est_end_clock: "Unknown".to_string(),
         });
         let gpu = GpuController::get_status();
         let display_hz = DisplayController::get_refresh_rate();

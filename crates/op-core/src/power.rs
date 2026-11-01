@@ -25,10 +25,17 @@ pub const DIAL_CONFIGS: [DialConfig; 10] = [
     DialConfig { level: 10, name: "AC Max Unleashed", freq_khz: 4550000, epp: "performance", display_hz: "60", est_watts: "45W+" },
 ];
 
+pub const POWER_POLICY_FILES: &[&str] = &[
+    "/run/user/1000/op-power-policy",
+    "/tmp/op-power-policy",
+    "/run/op-power-policy",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PowerStatus {
     pub level: Option<u8>,
     pub level_name: String,
+    pub power_policy: String,
     pub battery_percent: u8,
     pub battery_status: String,
     pub discharge_watts: f32,
@@ -39,9 +46,35 @@ pub struct PowerStatus {
     pub scaling_max_freq_mhz: u32,
     pub current_freq_mhz: u32,
     pub est_runtime_hours: f32,
+    pub est_end_clock: String,
 }
 
 impl PowerStatus {
+    /// Format projected wall-clock timestamp when battery will run out (or reach full charge)
+    pub fn est_end_clock_str(&self) -> String {
+        if self.ac_online && (self.battery_percent >= 98 || self.battery_status.eq_ignore_ascii_case("full")) {
+            return "Fully Charged".to_string();
+        }
+
+        if self.discharge_watts <= 0.3 || self.est_runtime_hours <= 0.0 {
+            if self.ac_online {
+                return "AC Plugged In".to_string();
+            } else {
+                return "Calculating...".to_string();
+            }
+        }
+
+        let total_mins = (self.est_runtime_hours * 60.0).round() as i64;
+        let finish_time = chrono::Local::now() + chrono::Duration::minutes(total_mins);
+        let clock_str = finish_time.format("%I:%M %p").to_string();
+
+        if self.battery_status.eq_ignore_ascii_case("charging") {
+            format!("Full at ~{}", clock_str)
+        } else {
+            format!("Empty at ~{}", clock_str)
+        }
+    }
+
     /// Format exact remaining or charge time based on Wh energy and active Watts
     pub fn est_time_str(&self) -> String {
         if self.ac_online && (self.battery_percent >= 98 || self.battery_status.eq_ignore_ascii_case("full")) {
@@ -70,6 +103,20 @@ impl PowerStatus {
             format!("Est. {}h {}m remaining", hours, mins)
         } else {
             format!("Est. {}m remaining", mins)
+        }
+    }
+
+    /// Combined remaining time and depletion wall-clock string
+    pub fn est_time_with_clock_str(&self) -> String {
+        if self.ac_online && (self.battery_percent >= 98 || self.battery_status.eq_ignore_ascii_case("full")) {
+            return "Fully Charged".to_string();
+        }
+        let duration = self.est_time_str();
+        let end_clock = self.est_end_clock_str();
+        if end_clock == "AC Plugged In" || end_clock == "Calculating..." || end_clock == "Fully Charged" {
+            duration
+        } else {
+            format!("{} · {}", duration, end_clock)
         }
     }
 
@@ -249,6 +296,7 @@ impl PowerController {
         let scaling_max_freq_mhz = Self::get_max_freq_mhz();
         let current_freq_mhz = Self::get_cur_freq_mhz();
         let level = Self::detect_current_dial_level();
+        let power_policy = Self::get_power_policy();
 
         let level_name = match level {
             Some(lvl) if (1..=10).contains(&lvl) => DIAL_CONFIGS[(lvl - 1) as usize].name.to_string(),
@@ -268,9 +316,29 @@ impl PowerController {
             0.0
         };
 
+        let est_end_clock = if ac_online && (battery_percent >= 98 || battery_status.eq_ignore_ascii_case("full")) {
+            "Fully Charged".to_string()
+        } else if discharge_watts <= 0.3 || est_runtime_hours <= 0.0 {
+            if ac_online {
+                "AC Plugged In".to_string()
+            } else {
+                "Calculating...".to_string()
+            }
+        } else {
+            let total_mins = (est_runtime_hours * 60.0).round() as i64;
+            let finish_time = chrono::Local::now() + chrono::Duration::minutes(total_mins);
+            let clock_str = finish_time.format("%I:%M %p").to_string();
+            if battery_status.eq_ignore_ascii_case("charging") {
+                format!("Full at ~{}", clock_str)
+            } else {
+                format!("Empty at ~{}", clock_str)
+            }
+        };
+
         Ok(PowerStatus {
             level,
             level_name,
+            power_policy,
             battery_percent,
             battery_status,
             discharge_watts,
@@ -281,11 +349,41 @@ impl PowerController {
             scaling_max_freq_mhz,
             current_freq_mhz,
             est_runtime_hours,
+            est_end_clock,
         })
     }
 
-    /// Set power dial level (1–10) across all CPU policies
-    pub fn set_dial(level: u8) -> Result<(), String> {
+    /// Read active power dial policy ("auto" or "manual")
+    pub fn get_power_policy() -> String {
+        for path in POWER_POLICY_FILES {
+            if let Ok(content) = fs::read_to_string(path) {
+                let trimmed = content.trim();
+                if trimmed == "auto" || trimmed == "manual" {
+                    return trimmed.to_string();
+                }
+            }
+        }
+        "auto".to_string() // Default to Auto Sync
+    }
+
+    /// Set power dial policy ("auto" or "manual").
+    /// In "auto" policy: Level 10 on AC, Level 1 on Battery.
+    pub fn set_power_policy(policy: &str) -> Result<(), String> {
+        let p = if policy == "auto" { "auto" } else { "manual" };
+        for path in POWER_POLICY_FILES {
+            let _ = fs::write(path, p);
+        }
+
+        if p == "auto" {
+            let is_ac = Self::is_ac_online();
+            let target_level = if is_ac { 10 } else { 1 };
+            Self::apply_dial_hardware(target_level)?;
+        }
+        Ok(())
+    }
+
+    /// Apply dial level directly to CPU hardware registers and persist mode
+    fn apply_dial_hardware(level: u8) -> Result<(), String> {
         if !(1..=10).contains(&level) {
             return Err("Power level must be between 1 and 10".to_string());
         }
@@ -314,5 +412,14 @@ impl PowerController {
         let _ = fs::write("/run/op-power-mode", level.to_string());
 
         Ok(())
+    }
+
+    /// Set power dial level (1–10) across all CPU policies; implicitly locks policy to manual
+    pub fn set_dial(level: u8) -> Result<(), String> {
+        // Explicit dial level selection locks policy to manual
+        for path in POWER_POLICY_FILES {
+            let _ = fs::write(path, "manual");
+        }
+        Self::apply_dial_hardware(level)
     }
 }
