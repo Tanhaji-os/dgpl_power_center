@@ -6,8 +6,8 @@ use ksni::{
     ToolTip, Tray,
 };
 use op_core::{
-    DisplayController, FanController, GpuController, PowerController,
-    TelemetryCollector, DIAL_CONFIGS,
+    DisplayController, FanController, GpuController, PcieController, PowerController,
+    SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 
 static LAST_HOVER_EPOCH_MS: AtomicU64 = AtomicU64::new(0);
@@ -574,7 +574,313 @@ impl Tray for OpTray {
 
         items.push(MenuItem::Separator);
 
-        // 6. Interactive Cockpit & Tuning
+        // 6. Hardware Privacy & Sensor Shield Submenu
+        let sensor_st = SensorController::get_status();
+        let mic_label = format!("🎤 Microphone: {}", if sensor_st.mic_muted { "🔴 Muted (0.0W)" } else { "🟢 Active" });
+        let cam_label = format!("📷 Webcam: {}", if sensor_st.camera_killed { "🛡️ Killed (0.0W)" } else { "🟢 Active" });
+        let loc_label = format!("📍 Geolocation: {}", if sensor_st.location_blocked { "🛑 Blocked (0.0W)" } else { "🌐 Active" });
+        let bt_label = format!("📶 Bluetooth: {}", if sensor_st.bluetooth_off { "🛑 Radio Off (0.0W)" } else { "⚡ Active" });
+
+        let shield_items = vec![
+            // Mic
+            SubMenu {
+                label: mic_label,
+                submenu: vec![
+                    CheckmarkItem {
+                        label: "🔴 Mute (0.0W / Privacy)".to_string(),
+                        checked: sensor_st.mic_policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_mic_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🟢 Enable Active".to_string(),
+                        checked: sensor_st.mic_policy == "enabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_mic_policy("enabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🔄 Auto-Mute on Battery".to_string(),
+                        checked: sensor_st.mic_policy == "auto",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_mic_policy("auto");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                ..Default::default()
+            }.into(),
+            // Camera
+            SubMenu {
+                label: cam_label,
+                submenu: vec![
+                    CheckmarkItem {
+                        label: "🛡️ Hardware Kill (Unbind 0.0W)".to_string(),
+                        checked: sensor_st.camera_policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_camera_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🟢 Enable Active".to_string(),
+                        checked: sensor_st.camera_policy == "enabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_camera_policy("enabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🔄 Auto Kill on Battery".to_string(),
+                        checked: sensor_st.camera_policy == "auto",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_camera_policy("auto");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                ..Default::default()
+            }.into(),
+            // Location
+            SubMenu {
+                label: loc_label,
+                submenu: vec![
+                    CheckmarkItem {
+                        label: "🛑 Block (0.0W / Privacy)".to_string(),
+                        checked: sensor_st.location_policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_location_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🌐 Allow Active".to_string(),
+                        checked: sensor_st.location_policy == "enabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_location_policy("enabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🔄 Auto-Block on Battery".to_string(),
+                        checked: sensor_st.location_policy == "auto",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_location_policy("auto");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                ..Default::default()
+            }.into(),
+            // Bluetooth
+            SubMenu {
+                label: bt_label,
+                submenu: vec![
+                    CheckmarkItem {
+                        label: "🛑 Turn Radio Off (0.0W)".to_string(),
+                        checked: sensor_st.bluetooth_policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_bluetooth_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ Enable Radio Active".to_string(),
+                        checked: sensor_st.bluetooth_policy == "enabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_bluetooth_policy("enabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🔄 Auto-Off on Battery".to_string(),
+                        checked: sensor_st.bluetooth_policy == "auto",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = SensorController::set_bluetooth_policy("auto");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                ..Default::default()
+            }.into(),
+        ];
+
+        items.push(
+            SubMenu {
+                label: "🛡️ Hardware Privacy & Sensor Shield".to_string(),
+                submenu: shield_items,
+                ..Default::default()
+            }.into()
+        );
+
+        // 7. Granular PCIe Slots Submenu
+        let pcie_devs = PcieController::list_devices();
+        let mut pcie_items = Vec::new();
+        for dev in pcie_devs {
+            let d_id = dev.id.clone();
+            let sub = match d_id.as_str() {
+                "eth" => vec![
+                    CheckmarkItem {
+                        label: "🔄 Active on Plug (Smart PnP)".to_string(),
+                        checked: dev.policy == "auto_plug",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_eth_policy("auto_plug");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ Full 1000 Mbps Power".to_string(),
+                        checked: dev.policy == "full_power",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_eth_policy("full_power");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🍃 Eco (D3hot Standby)".to_string(),
+                        checked: dev.policy == "eco",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_eth_policy("eco");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🛑 Hardware Unbind (0.0W)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_eth_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                "sd" => vec![
+                    CheckmarkItem {
+                        label: "🔄 Auto Standby (Active on Insert)".to_string(),
+                        checked: dev.policy == "auto_plug",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_sd_policy("auto_plug");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ Full Power Active".to_string(),
+                        checked: dev.policy == "full_power",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_sd_policy("full_power");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🛑 Hardware Unbind (0.0W)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_sd_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                "wifi" => vec![
+                    CheckmarkItem {
+                        label: "🔄 Auto IEEE 802.11ax PowerSave".to_string(),
+                        checked: dev.policy == "auto_plug",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_wifi_policy("auto_plug");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ Low-Ping Performance (No PS)".to_string(),
+                        checked: dev.policy == "full_power",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_wifi_policy("full_power");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🛑 Hardware Radio Off (0.0W)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_wifi_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                "gpu" => vec![
+                    CheckmarkItem {
+                        label: "🔄 Auto D3cold (0.0W Sleep)".to_string(),
+                        checked: dev.policy == "auto_plug",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_gpu_policy("auto_plug");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ D0 Active Mode".to_string(),
+                        checked: dev.policy == "full_power",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_gpu_policy("full_power");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🛑 Force Clean D3cold (0.0W)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_gpu_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
+                _ => vec![],
+            };
+            pcie_items.push(
+                SubMenu {
+                    label: format!("{}: {}", dev.display_name, dev.extra_info),
+                    submenu: sub,
+                    ..Default::default()
+                }.into()
+            );
+        }
+
+        items.push(
+            SubMenu {
+                label: "⚡ Granular PCIe Slots & Plug-and-Play".to_string(),
+                submenu: pcie_items,
+                ..Default::default()
+            }.into()
+        );
+
+        items.push(MenuItem::Separator);
+
+        // 8. Interactive Cockpit & Tuning
         items.push(
             StandardItem {
                 label: "🖼️  Open Desktop GUI Window (Native Slint)".to_string(),

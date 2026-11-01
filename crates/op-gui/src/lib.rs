@@ -1,8 +1,8 @@
 slint::include_modules!();
 
 use op_core::{
-    DisplayController, FanController, GpuController, PowerController,
-    TelemetryCollector, DIAL_CONFIGS,
+    DisplayController, FanController, GpuController, PcieController, PowerController,
+    SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 use op_tune::SystemTuner;
 use slint::Color;
@@ -203,6 +203,34 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             let override_setting = DisplayController::get_override_setting();
             app.set_display_mode_str(override_setting.into());
             app.set_display_hz_str(telem.display_hz.into());
+
+            // Sensors Shield
+            app.set_mic_muted(telem.sensors.mic_muted);
+            app.set_mic_policy(telem.sensors.mic_policy.clone().into());
+            app.set_camera_killed(telem.sensors.camera_killed);
+            app.set_camera_policy(telem.sensors.camera_policy.clone().into());
+            app.set_location_blocked(telem.sensors.location_blocked);
+            app.set_location_policy(telem.sensors.location_policy.clone().into());
+            app.set_bluetooth_off(telem.sensors.bluetooth_off);
+            app.set_bluetooth_policy(telem.sensors.bluetooth_policy.clone().into());
+
+            // PCIe Devices
+            if let Some(eth) = telem.pcie.iter().find(|d| d.id == "eth") {
+                app.set_eth_status(eth.extra_info.clone().into());
+                app.set_eth_policy(eth.policy.clone().into());
+            }
+            if let Some(sd) = telem.pcie.iter().find(|d| d.id == "sd") {
+                app.set_sd_status(sd.extra_info.clone().into());
+                app.set_sd_policy(sd.policy.clone().into());
+            }
+            if let Some(wifi) = telem.pcie.iter().find(|d| d.id == "wifi") {
+                app.set_wifi_status(wifi.extra_info.clone().into());
+                app.set_wifi_policy(wifi.policy.clone().into());
+            }
+            if let Some(gpu) = telem.pcie.iter().find(|d| d.id == "gpu") {
+                app.set_gpu_pcie_status(gpu.extra_info.clone().into());
+                app.set_gpu_pcie_policy(gpu.policy.clone().into());
+            }
 
             // Power Dial
             let lvl = pwr.level.unwrap_or(5);
@@ -521,6 +549,83 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(app) = app_weak_async.upgrade() {
                         app.set_banner_text(format!("🚀 60 FPS Tuning applied cleanly! ({} PIDs reniced)", report.scheduler_tuning.interactive_pids.len()).into());
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_sensor_policy(move |sensor, policy| {
+            let s_str = sensor.to_string();
+            let p_str = policy.to_string();
+            if let Some(app) = app_weak.upgrade() {
+                match s_str.as_str() {
+                    "mic" => {
+                        app.set_mic_policy(p_str.clone().into());
+                        app.set_banner_text(format!("🎤 Setting microphone policy: {}...", p_str).into());
+                    }
+                    "camera" => {
+                        app.set_camera_policy(p_str.clone().into());
+                        app.set_banner_text(format!("📷 Setting webcam policy: {}...", p_str).into());
+                    }
+                    "location" => {
+                        app.set_location_policy(p_str.clone().into());
+                        app.set_banner_text(format!("📍 Setting geolocation policy: {}...", p_str).into());
+                    }
+                    "bluetooth" => {
+                        app.set_bluetooth_policy(p_str.clone().into());
+                        app.set_banner_text(format!("📶 Setting bluetooth policy: {}...", p_str).into());
+                    }
+                    _ => {}
+                }
+            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let res = match s_str.as_str() {
+                    "mic" => SensorController::set_mic_policy(&p_str),
+                    "camera" => SensorController::set_camera_policy(&p_str),
+                    "location" => SensorController::set_location_policy(&p_str),
+                    "bluetooth" => SensorController::set_bluetooth_policy(&p_str),
+                    _ => Err("Unknown sensor".to_string()),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        match res {
+                            Ok(_) => app.set_banner_text(format!("✅ Sensor '{}' set to '{}'", s_str, p_str).into()),
+                            Err(e) => app.set_banner_text(format!("❌ Failed: {}", e).into()),
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_pcie_policy(move |dev, policy| {
+            let d_str = dev.to_string();
+            let p_str = policy.to_string();
+            if let Some(app) = app_weak.upgrade() {
+                match d_str.as_str() {
+                    "eth" => app.set_eth_policy(p_str.clone().into()),
+                    "sd" => app.set_sd_policy(p_str.clone().into()),
+                    "wifi" => app.set_wifi_policy(p_str.clone().into()),
+                    "gpu" => app.set_gpu_pcie_policy(p_str.clone().into()),
+                    _ => {}
+                }
+                app.set_banner_text(format!("⚡ Configuring PCIe '{}' -> {}...", d_str, p_str).into());
+            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let res = PcieController::set_device_policy(&d_str, &p_str);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        match res {
+                            Ok(_) => app.set_banner_text(format!("✅ PCIe device '{}' set to '{}'", d_str, p_str).into()),
+                            Err(e) => app.set_banner_text(format!("❌ Failed: {}", e).into()),
+                        }
                     }
                 });
             });

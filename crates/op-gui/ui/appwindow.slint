@@ -229,6 +229,26 @@ export component AppWindow inherits Window {
 
     in-out property <string> banner_text: "System healthy · 60 FPS tuning active";
 
+    // Sensors Shield Properties
+    in-out property <bool> mic_muted: false;
+    in-out property <string> mic_policy: "enabled";
+    in-out property <bool> camera_killed: false;
+    in-out property <string> camera_policy: "enabled";
+    in-out property <bool> location_blocked: true;
+    in-out property <string> location_policy: "disabled";
+    in-out property <bool> bluetooth_off: true;
+    in-out property <string> bluetooth_policy: "disabled";
+
+    // PCIe Devices Properties
+    in-out property <string> eth_status: "No Cable (D3hot 0W)";
+    in-out property <string> eth_policy: "auto_plug";
+    in-out property <string> sd_status: "Standby (Active on Insert)";
+    in-out property <string> sd_policy: "auto_plug";
+    in-out property <string> wifi_status: "PowerSave: On";
+    in-out property <string> wifi_policy: "auto_plug";
+    in-out property <string> gpu_pcie_status: "D3cold 0.0W";
+    in-out property <string> gpu_pcie_policy: "auto_plug";
+
     callback dial_selected(int);
     callback set_power_policy(string);
     callback fan_slider_changed(int);
@@ -236,6 +256,8 @@ export component AppWindow inherits Window {
     callback set_display_hz(string);
     callback clean_gpu_sleep();
     callback apply_system_tune();
+    callback set_sensor_policy(string, string);
+    callback set_pcie_policy(string, string);
     callback close_window();
 
     VerticalLayout {
@@ -685,6 +707,302 @@ export component AppWindow inherits Window {
                                 btn_color: #1a2c38;
                                 text_color: #00e5ff;
                                 clicked => { root.apply_system_tune(); }
+                            }
+                        }
+                    }
+                }
+
+                // 7. Hardware Privacy, Sensors & PCIe Shield
+                GlassCard {
+                    title: "HARDWARE PRIVACY, SENSORS & PCIE SHIELD";
+                    accent_color: #00e5ff;
+
+                    VerticalLayout {
+                        spacing: 10px;
+
+                        // Section 1: Peripheral Privacy Sensors
+                        Text {
+                            text: "PERIPHERAL PRIVACY SENSORS";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #8c96b5;
+                            letter-spacing: 0.5px;
+                        }
+
+                        // Microphone
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🎤 Mic:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.mic_muted ? "🔴 Muted (0.0W)" : "🔴 Mute (0.0W)";
+                                is_active: root.mic_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_sensor_policy("mic", "disabled"); }
+                            }
+                            ActionButton {
+                                text: (!root.mic_muted && root.mic_policy == "enabled") ? "🟢 Active (Live)" : "🟢 Enable Active";
+                                is_active: root.mic_policy == "enabled";
+                                active_color: #00e676;
+                                clicked => { root.set_sensor_policy("mic", "enabled"); }
+                            }
+                            ActionButton {
+                                text: root.mic_policy == "auto" ? (root.mic_muted ? "🔄 Auto (Muted)" : "🔄 Auto (Active)") : "🔄 Auto-Mute on Bat";
+                                is_active: root.mic_policy == "auto";
+                                active_color: #00e676;
+                                is_current_hw: root.mic_policy == "auto" && root.mic_muted;
+                                current_hw_color: #ffab00;
+                                clicked => { root.set_sensor_policy("mic", "auto"); }
+                            }
+                        }
+
+                        // Camera
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📷 Webcam:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.camera_killed ? "🛡️ Killed (0.0W)" : "🛡️ Hard Kill (0W)";
+                                is_active: root.camera_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_sensor_policy("camera", "disabled"); }
+                            }
+                            ActionButton {
+                                text: (!root.camera_killed && root.camera_policy == "enabled") ? "🟢 Active (Live)" : "🟢 Enable Active";
+                                is_active: root.camera_policy == "enabled";
+                                active_color: #00e676;
+                                clicked => { root.set_sensor_policy("camera", "enabled"); }
+                            }
+                            ActionButton {
+                                text: root.camera_policy == "auto" ? (root.camera_killed ? "🔄 Auto (Killed)" : "🔄 Auto (Active)") : "🔄 Auto Kill on Bat";
+                                is_active: root.camera_policy == "auto";
+                                active_color: #00e676;
+                                is_current_hw: root.camera_policy == "auto" && root.camera_killed;
+                                current_hw_color: #ffab00;
+                                clicked => { root.set_sensor_policy("camera", "auto"); }
+                            }
+                        }
+
+                        // Geolocation
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📍 Location:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.location_blocked ? "🛑 Blocked (0.0W)" : "🛑 Block (0.0W)";
+                                is_active: root.location_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_sensor_policy("location", "disabled"); }
+                            }
+                            ActionButton {
+                                text: (!root.location_blocked && root.location_policy == "enabled") ? "🌐 Active (Live)" : "🌐 Allow Active";
+                                is_active: root.location_policy == "enabled";
+                                active_color: #00e676;
+                                clicked => { root.set_sensor_policy("location", "enabled"); }
+                            }
+                            ActionButton {
+                                text: root.location_policy == "auto" ? (root.location_blocked ? "🔄 Auto (Blocked)" : "🔄 Auto (Active)") : "🔄 Auto-Block on Bat";
+                                is_active: root.location_policy == "auto";
+                                active_color: #00e676;
+                                is_current_hw: root.location_policy == "auto" && root.location_blocked;
+                                current_hw_color: #ffab00;
+                                clicked => { root.set_sensor_policy("location", "auto"); }
+                            }
+                        }
+
+                        // Bluetooth
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📶 Bluetooth:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.bluetooth_off ? "🛑 Radio Off (0W)" : "🛑 Turn Off (0W)";
+                                is_active: root.bluetooth_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_sensor_policy("bluetooth", "disabled"); }
+                            }
+                            ActionButton {
+                                text: (!root.bluetooth_off && root.bluetooth_policy == "enabled") ? "⚡ Active (Live)" : "⚡ Enable Radio";
+                                is_active: root.bluetooth_policy == "enabled";
+                                active_color: #00e676;
+                                clicked => { root.set_sensor_policy("bluetooth", "enabled"); }
+                            }
+                            ActionButton {
+                                text: root.bluetooth_policy == "auto" ? (root.bluetooth_off ? "🔄 Auto (Off)" : "🔄 Auto (Active)") : "🔄 Auto-Off on Bat";
+                                is_active: root.bluetooth_policy == "auto";
+                                active_color: #00e676;
+                                is_current_hw: root.bluetooth_policy == "auto" && root.bluetooth_off;
+                                current_hw_color: #ffab00;
+                                clicked => { root.set_sensor_policy("bluetooth", "auto"); }
+                            }
+                        }
+
+                        // Divider
+                        Rectangle {
+                            height: 1px;
+                            background: #262c40;
+                        }
+
+                        // Section 2: PCIe Devices & Granular Power
+                        Text {
+                            text: "PCIE DEVICES & GRANULAR POWER GATING";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #8c96b5;
+                            letter-spacing: 0.5px;
+                        }
+
+                        // Ethernet
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🌐 Eth (eno1):";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.eth_policy == "auto_plug" ? "🔄 PnP on Plug" : "🔄 Auto on Plug";
+                                is_active: root.eth_policy == "auto_plug";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("eth", "auto_plug"); }
+                            }
+                            ActionButton {
+                                text: "⚡ Full 1000M";
+                                is_active: root.eth_policy == "full_power";
+                                active_color: #00e5ff;
+                                clicked => { root.set_pcie_policy("eth", "full_power"); }
+                            }
+                            ActionButton {
+                                text: "🍃 Eco (D3hot)";
+                                is_active: root.eth_policy == "eco";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("eth", "eco"); }
+                            }
+                            ActionButton {
+                                text: root.eth_policy == "disabled" ? "🛑 Disabled (0W)" : "🛑 Disable (0W)";
+                                is_active: root.eth_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_pcie_policy("eth", "disabled"); }
+                            }
+                        }
+
+                        // SD Card Reader
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "💾 SD Card:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.sd_policy == "auto_plug" ? "🔄 Standby/Insert" : "🔄 Auto Standby";
+                                is_active: root.sd_policy == "auto_plug";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("sd", "auto_plug"); }
+                            }
+                            ActionButton {
+                                text: "⚡ Full Power";
+                                is_active: root.sd_policy == "full_power";
+                                active_color: #00e5ff;
+                                clicked => { root.set_pcie_policy("sd", "full_power"); }
+                            }
+                            ActionButton {
+                                text: root.sd_policy == "disabled" ? "🛑 Unbound (0W)" : "🛑 Disable (0W)";
+                                is_active: root.sd_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_pcie_policy("sd", "disabled"); }
+                            }
+                        }
+
+                        // Wi-Fi 6
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "📶 Wi-Fi 6:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.wifi_policy == "auto_plug" ? "🔄 Auto IEEE PS" : "🔄 Smart PS";
+                                is_active: root.wifi_policy == "auto_plug";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("wifi", "auto_plug"); }
+                            }
+                            ActionButton {
+                                text: "⚡ Low-Ping Max";
+                                is_active: root.wifi_policy == "full_power";
+                                active_color: #00e5ff;
+                                clicked => { root.set_pcie_policy("wifi", "full_power"); }
+                            }
+                            ActionButton {
+                                text: root.wifi_policy == "disabled" ? "🛑 Radio Off (0W)" : "🛑 Disable Radio";
+                                is_active: root.wifi_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_pcie_policy("wifi", "disabled"); }
+                            }
+                        }
+
+                        // Discrete GPU
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🎮 RTX 2050:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.gpu_pcie_policy == "auto_plug" ? "🔄 Auto D3cold" : "🔄 Auto Sleep";
+                                is_active: root.gpu_pcie_policy == "auto_plug";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("gpu", "auto_plug"); }
+                            }
+                            ActionButton {
+                                text: "⚡ D0 Active";
+                                is_active: root.gpu_pcie_policy == "full_power";
+                                active_color: #00e5ff;
+                                clicked => { root.set_pcie_policy("gpu", "full_power"); }
+                            }
+                            ActionButton {
+                                text: root.gpu_pcie_policy == "disabled" ? "🛑 Force 0.0W" : "🛑 Clean Sleep";
+                                is_active: root.gpu_pcie_policy == "disabled";
+                                active_color: #e040fb;
+                                clicked => { root.set_pcie_policy("gpu", "disabled"); }
                             }
                         }
                     }

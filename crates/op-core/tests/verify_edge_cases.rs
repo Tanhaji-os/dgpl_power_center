@@ -1,8 +1,9 @@
 use op_core::{
-    DisplayController, GpuController, PowerController,
-    TelemetryCollector,
+    DisplayController, GpuController, PcieController, PowerController,
+    SensorController, TelemetryCollector,
 };
 use std::fs;
+use std::path::Path;
 use std::time::Instant;
 
 #[test]
@@ -119,4 +120,100 @@ fn test_dimension_5_telemetry_performance_benchmark() {
 
     assert!(telem.power.energy_full_wh > 0.0);
     assert!(!telem.display_hz.is_empty());
+}
+
+#[test]
+fn test_dimension_6_sensors_shield() {
+    // 1. Boundary / Negative tests
+    assert!(SensorController::set_mic_policy("invalid").is_err(), "Invalid mic policy must fail");
+    assert!(SensorController::set_camera_policy("invalid").is_err(), "Invalid camera policy must fail");
+    assert!(SensorController::set_location_policy("invalid").is_err(), "Invalid location policy must fail");
+    assert!(SensorController::set_bluetooth_policy("invalid").is_err(), "Invalid bluetooth policy must fail");
+
+    // 2. Microphone Control & Idempotency
+    assert!(SensorController::set_mic_policy("disabled").is_ok(), "Muting mic must succeed");
+    assert!(SensorController::is_mic_muted(), "Mic must report muted");
+    assert!(SensorController::set_mic_policy("disabled").is_ok(), "Idempotent mute must succeed");
+    assert!(SensorController::set_mic_policy("enabled").is_ok(), "Unmuting mic must succeed");
+    assert!(!SensorController::is_mic_muted(), "Mic must report active");
+
+    // 3. Camera Driver Kill & Rebind
+    assert!(SensorController::set_camera_policy("disabled").is_ok(), "Disabling camera must succeed");
+    assert!(SensorController::is_camera_killed(), "Camera device must be killed/unbound");
+    assert!(!Path::new("/dev/video0").exists(), "/dev/video0 must not exist when camera is killed");
+
+    assert!(SensorController::set_camera_policy("enabled").is_ok(), "Re-enabling camera must succeed");
+    // Give udev 100ms to re-create the node
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert!(!SensorController::is_camera_killed(), "Camera device must be rebound");
+    assert!(Path::new("/dev/video0").exists(), "/dev/video0 must exist when camera is enabled");
+
+    // 4. Location Policy
+    assert!(SensorController::set_location_policy("disabled").is_ok());
+    assert!(SensorController::is_location_blocked());
+    assert!(SensorController::set_location_policy("enabled").is_ok());
+    assert!(!SensorController::is_location_blocked());
+
+    // 5. Bluetooth Control
+    assert!(SensorController::set_bluetooth_policy("disabled").is_ok());
+    assert!(SensorController::is_bluetooth_off());
+    assert!(SensorController::set_bluetooth_policy("enabled").is_ok());
+    assert!(!SensorController::is_bluetooth_off());
+
+    // 6. Aggregated Status Check
+    let st = SensorController::get_status();
+    println!("Aggregated Sensor Status: {:?}", st);
+    assert_eq!(st.mic_policy, "enabled");
+    assert_eq!(st.camera_policy, "enabled");
+    assert_eq!(st.location_policy, "enabled");
+    assert_eq!(st.bluetooth_policy, "enabled");
+
+    // 7. Mandatory Teardown: Restore default clean state
+    let _ = SensorController::set_mic_policy("enabled");
+    let _ = SensorController::set_camera_policy("enabled");
+    let _ = SensorController::set_location_policy("disabled");
+    let _ = SensorController::set_bluetooth_policy("disabled");
+}
+
+#[test]
+fn test_dimension_7_pcie_granular() {
+    // 1. Boundary / Negative tests
+    assert!(PcieController::set_device_policy("nonexistent", "auto").is_err(), "Invalid device must fail");
+    assert!(PcieController::set_device_policy("eth", "invalid_policy").is_err(), "Invalid policy must fail");
+
+    // 2. Real PCIe Device Enumeration
+    let devs = PcieController::list_devices();
+    println!("Enumerated PCIe Devices ({}):", devs.len());
+    for d in &devs {
+        println!(" - {} [{}]: status={}, policy={}, info={}", d.display_name, d.bdf, d.runtime_status, d.policy, d.extra_info);
+    }
+    assert!(devs.iter().any(|d| d.id == "eth"), "Must discover Realtek Ethernet");
+    assert!(devs.iter().any(|d| d.id == "sd"), "Must discover Realtek SD Card");
+    assert!(devs.iter().any(|d| d.id == "wifi"), "Must discover MediaTek Wi-Fi 6");
+    assert!(devs.iter().any(|d| d.id == "gpu"), "Must discover NVIDIA RTX 2050");
+
+    // 3. SD Card Reader Driver Unbind & Rebind
+    assert!(PcieController::set_sd_policy("disabled").is_ok(), "Unbinding SD reader must succeed");
+    assert!(!PcieController::is_sd_bound(), "SD reader must report unbound");
+
+    assert!(PcieController::set_sd_policy("auto_plug").is_ok(), "Rebinding SD reader must succeed");
+    assert!(PcieController::is_sd_bound(), "SD reader must report bound");
+
+    // 4. Wi-Fi PowerSave Toggle
+    assert!(PcieController::set_wifi_policy("auto_plug").is_ok(), "Auto IEEE PS must succeed");
+    assert!(PcieController::is_wifi_powersave_on(), "Wi-Fi powersave must be ON in auto_plug");
+
+    assert!(PcieController::set_wifi_policy("full_power").is_ok(), "Low-ping full power must succeed");
+    assert!(!PcieController::is_wifi_powersave_on(), "Wi-Fi powersave must be OFF in full_power");
+
+    // 5. Ethernet Carrier Detection & Policy
+    assert!(PcieController::set_eth_policy("auto_plug").is_ok(), "Setting eth auto_plug must succeed");
+    let is_bound = PcieController::is_eth_bound();
+    assert!(is_bound, "Ethernet driver must be bound in auto_plug");
+
+    // 6. Mandatory Teardown: Restore all PCIe devices to auto_plug
+    let _ = PcieController::set_eth_policy("auto_plug");
+    let _ = PcieController::set_sd_policy("auto_plug");
+    let _ = PcieController::set_wifi_policy("auto_plug");
+    let _ = PcieController::set_gpu_policy("auto_plug");
 }

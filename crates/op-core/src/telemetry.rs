@@ -4,6 +4,8 @@ use crate::fan::{FanController, FanStatus};
 use crate::power::{PowerController, PowerStatus};
 use crate::gpu::{GpuController, GpuStatus};
 use crate::display::DisplayController;
+use crate::sensors::{SensorController, SensorStatus};
+use crate::pcie::{PcieController, PcieDeviceStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FullTelemetry {
@@ -13,6 +15,8 @@ pub struct FullTelemetry {
     pub power: PowerStatus,
     pub gpu: GpuStatus,
     pub display_hz: String,
+    pub sensors: SensorStatus,
+    pub pcie: Vec<PcieDeviceStatus>,
 }
 
 pub struct TelemetryCollector;
@@ -87,6 +91,8 @@ impl TelemetryCollector {
         });
         let gpu = GpuController::get_status();
         let display_hz = DisplayController::get_refresh_rate();
+        let sensors = SensorController::get_status();
+        let pcie = PcieController::list_devices();
 
         FullTelemetry {
             timestamp_epoch_ms,
@@ -95,6 +101,8 @@ impl TelemetryCollector {
             power,
             gpu,
             display_hz,
+            sensors,
+            pcie,
         }
     }
 }

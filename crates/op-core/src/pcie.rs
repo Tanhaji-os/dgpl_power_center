@@ -1,0 +1,339 @@
+// crates/op-core/src/pcie.rs
+// Granular Per-Device PCIe Slot Manager & Smart Plug-and-Play Power Orchestrator
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+pub const PCIE_POLICY_DIR: &str = "/run/user/1000";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PcieDeviceStatus {
+    pub id: String,                // "eth", "sd", "wifi", "gpu"
+    pub display_name: String,      // "Realtek Gigabit Ethernet (eno1)"
+    pub bdf: String,               // "0000:02:00.0"
+    pub driver: String,            // "r8169"
+    pub runtime_status: String,    // "active", "suspended", "disabled"
+    pub policy: String,            // "auto_plug", "full_power", "eco", "disabled"
+    pub is_plugged: bool,          // Cable connected or SD card present
+    pub extra_info: String,        // "1000 Mbps Full Power" or "No Carrier (D3hot 0W)"
+}
+
+pub struct PcieController;
+
+impl PcieController {
+    // ==========================================
+    // Policy Persistence Helpers
+    // ==========================================
+    fn read_policy(name: &str, default_val: &str) -> String {
+        let path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
+        fs::read_to_string(&path)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| default_val.to_string())
+    }
+
+    fn write_policy(name: &str, val: &str) {
+        let _ = fs::create_dir_all(PCIE_POLICY_DIR);
+        let path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
+        let _ = fs::write(&path, val);
+    }
+
+    // ==========================================
+    // 1. Realtek Gigabit Ethernet (eno1)
+    // ==========================================
+    pub fn get_eth_carrier() -> bool {
+        fs::read_to_string("/sys/class/net/eno1/carrier")
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false)
+    }
+
+    pub fn is_eth_bound() -> bool {
+        Path::new("/sys/bus/pci/devices/0000:02:00.0/driver").exists()
+    }
+
+    pub fn set_eth_policy(policy: &str) -> Result<(), String> {
+        match policy {
+            "disabled" | "off" => {
+                Self::write_policy("eth", "disabled");
+                // Unbind driver to completely power down hardware
+                if Self::is_eth_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/r8169/unbind", "0000:02:00.0");
+                }
+                Ok(())
+            }
+            "full_power" | "full" | "enabled" => {
+                Self::write_policy("eth", "full_power");
+                // Ensure driver is bound and forced active
+                if !Self::is_eth_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/r8169/bind", "0000:02:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:02:00.0/power/control", "on");
+                Ok(())
+            }
+            "auto_plug" | "auto" => {
+                Self::write_policy("eth", "auto_plug");
+                // Ensure driver bound with auto power control
+                if !Self::is_eth_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/r8169/bind", "0000:02:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:02:00.0/power/control", "auto");
+                Ok(())
+            }
+            "eco" => {
+                Self::write_policy("eth", "eco");
+                if !Self::is_eth_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/r8169/bind", "0000:02:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:02:00.0/power/control", "auto");
+                Ok(())
+            }
+            _ => Err("Invalid ethernet policy. Use 'auto_plug', 'full_power', 'eco', or 'disabled'".to_string()),
+        }
+    }
+
+    // ==========================================
+    // 2. Realtek PCIe SD Card Reader (rtsx_pci)
+    // ==========================================
+    pub fn is_sd_bound() -> bool {
+        Path::new("/sys/bus/pci/devices/0000:04:00.0/driver").exists()
+    }
+
+    pub fn set_sd_policy(policy: &str) -> Result<(), String> {
+        match policy {
+            "disabled" | "off" => {
+                Self::write_policy("sd", "disabled");
+                if Self::is_sd_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/rtsx_pci/unbind", "0000:04:00.0");
+                }
+                Ok(())
+            }
+            "full_power" | "full" | "enabled" => {
+                Self::write_policy("sd", "full_power");
+                if !Self::is_sd_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/rtsx_pci/bind", "0000:04:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:04:00.0/power/control", "on");
+                Ok(())
+            }
+            "auto_plug" | "auto" => {
+                Self::write_policy("sd", "auto_plug");
+                if !Self::is_sd_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/rtsx_pci/bind", "0000:04:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:04:00.0/power/control", "auto");
+                Ok(())
+            }
+            _ => Err("Invalid SD card policy. Use 'auto_plug', 'full_power', or 'disabled'".to_string()),
+        }
+    }
+
+    // ==========================================
+    // 3. MediaTek MT7921 Wi-Fi 6 (wlo1)
+    // ==========================================
+    pub fn is_wifi_powersave_on() -> bool {
+        if let Ok(output) = Command::new("iw").args(["dev", "wlo1", "get", "power_save"]).output() {
+            let s = String::from_utf8_lossy(&output.stdout);
+            return s.contains("Power save: on");
+        }
+        false
+    }
+
+    pub fn set_wifi_policy(policy: &str) -> Result<(), String> {
+        match policy {
+            "disabled" | "off" => {
+                Self::write_policy("wifi", "disabled");
+                let _ = Command::new("rfkill").args(["block", "wifi"]).status();
+                Ok(())
+            }
+            "full_power" | "full" => {
+                Self::write_policy("wifi", "full_power");
+                let _ = Command::new("rfkill").args(["unblock", "wifi"]).status();
+                let _ = Command::new("iw").args(["dev", "wlo1", "set", "power_save", "off"]).status();
+                Ok(())
+            }
+            "auto_plug" | "auto" | "eco" => {
+                Self::write_policy("wifi", "auto_plug");
+                let _ = Command::new("rfkill").args(["unblock", "wifi"]).status();
+                let _ = Command::new("iw").args(["dev", "wlo1", "set", "power_save", "on"]).status();
+                Ok(())
+            }
+            _ => Err("Invalid Wi-Fi policy. Use 'auto_plug', 'full_power', or 'disabled'".to_string()),
+        }
+    }
+
+    // ==========================================
+    // 4. NVIDIA RTX 2050 Mobile (0000:01:00.0)
+    // ==========================================
+    pub fn set_gpu_policy(policy: &str) -> Result<(), String> {
+        match policy {
+            "disabled" | "force_sleep" | "0w" => {
+                Self::write_policy("gpu", "disabled");
+                let _ = crate::gpu::GpuController::clean_sleep();
+                Ok(())
+            }
+            "full_power" | "d0" => {
+                Self::write_policy("gpu", "full_power");
+                let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "on");
+                Ok(())
+            }
+            "auto_plug" | "auto" => {
+                Self::write_policy("gpu", "auto_plug");
+                let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "auto");
+                Ok(())
+            }
+            _ => Err("Invalid GPU policy. Use 'auto_plug', 'full_power', or 'disabled'".to_string()),
+        }
+    }
+
+    // ==========================================
+    // Device Enumeration List
+    // ==========================================
+    pub fn list_devices() -> Vec<PcieDeviceStatus> {
+        let mut devices = Vec::new();
+
+        // 1. Realtek Gigabit Ethernet
+        let eth_bound = Self::is_eth_bound();
+        let eth_carrier = Self::get_eth_carrier();
+        let eth_runtime = if !eth_bound {
+            "disabled".to_string()
+        } else {
+            fs::read_to_string("/sys/bus/pci/devices/0000:02:00.0/power/runtime_status")
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|_| "active".to_string())
+        };
+        let eth_extra = if !eth_bound {
+            "Disabled (0.0W)".to_string()
+        } else if eth_carrier {
+            "1000 Mbps Full Gigabit (Connected)".to_string()
+        } else {
+            "No Cable (D3hot 0.0W)".to_string()
+        };
+
+        devices.push(PcieDeviceStatus {
+            id: "eth".to_string(),
+            display_name: "Realtek Gigabit Ethernet (eno1)".to_string(),
+            bdf: "0000:02:00.0".to_string(),
+            driver: "r8169".to_string(),
+            runtime_status: eth_runtime,
+            policy: Self::read_policy("eth", "auto_plug"),
+            is_plugged: eth_carrier,
+            extra_info: eth_extra,
+        });
+
+        // 2. Realtek SD Card Reader
+        let sd_bound = Self::is_sd_bound();
+        let sd_runtime = if !sd_bound {
+            "disabled".to_string()
+        } else {
+            fs::read_to_string("/sys/bus/pci/devices/0000:04:00.0/power/runtime_status")
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|_| "suspended".to_string())
+        };
+        let sd_extra = if !sd_bound {
+            "Disabled (0.0W)".to_string()
+        } else {
+            "Auto Standby (Active on Insert)".to_string()
+        };
+
+        devices.push(PcieDeviceStatus {
+            id: "sd".to_string(),
+            display_name: "Realtek SD Card Reader".to_string(),
+            bdf: "0000:04:00.0".to_string(),
+            driver: "rtsx_pci".to_string(),
+            runtime_status: sd_runtime,
+            policy: Self::read_policy("sd", "auto_plug"),
+            is_plugged: false,
+            extra_info: sd_extra,
+        });
+
+        // 3. MediaTek Wi-Fi 6
+        let wifi_ps = Self::is_wifi_powersave_on();
+        let wifi_runtime = fs::read_to_string("/sys/bus/pci/devices/0000:03:00.0/power/runtime_status")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "active".to_string());
+        let wifi_extra = if wifi_ps {
+            "802.11ax PowerSave: On".to_string()
+        } else {
+            "Low-Ping Performance (No PS)".to_string()
+        };
+
+        devices.push(PcieDeviceStatus {
+            id: "wifi".to_string(),
+            display_name: "MediaTek MT7921 Wi-Fi 6 (wlo1)".to_string(),
+            bdf: "0000:03:00.0".to_string(),
+            driver: "mt7921e".to_string(),
+            runtime_status: wifi_runtime,
+            policy: Self::read_policy("wifi", "auto_plug"),
+            is_plugged: true,
+            extra_info: wifi_extra,
+        });
+
+        // 4. NVIDIA RTX 2050
+        let gpu_status = crate::gpu::GpuController::get_status();
+        let gpu_extra = if gpu_status.is_d3cold {
+            "D3cold 0.0W Sleep (Power Cut)".to_string()
+        } else {
+            format!("D0 Active ({:.1}W)", gpu_status.est_power_watts)
+        };
+
+        devices.push(PcieDeviceStatus {
+            id: "gpu".to_string(),
+            display_name: "NVIDIA GeForce RTX 2050 Mobile".to_string(),
+            bdf: "0000:01:00.0".to_string(),
+            driver: "nvidia".to_string(),
+            runtime_status: if gpu_status.is_d3cold { "suspended".to_string() } else { "active".to_string() },
+            policy: Self::read_policy("gpu", "auto_plug"),
+            is_plugged: !gpu_status.is_d3cold,
+            extra_info: gpu_extra,
+        });
+
+        devices
+    }
+
+    pub fn set_device_policy(device: &str, policy: &str) -> Result<(), String> {
+        match device {
+            "eth" => Self::set_eth_policy(policy),
+            "sd" => Self::set_sd_policy(policy),
+            "wifi" => Self::set_wifi_policy(policy),
+            "gpu" => Self::set_gpu_policy(policy),
+            _ => Err(format!("Unknown PCIe device: {}", device)),
+        }
+    }
+
+    // ==========================================
+    // Synchronize All Devices on Charger / State Changes
+    // ==========================================
+    pub fn sync_all_pcie(is_ac: bool) -> Result<(), String> {
+        // 1. Ethernet Smart Plug-and-Play
+        let eth_pol = Self::read_policy("eth", "auto_plug");
+        if eth_pol == "auto_plug" {
+            let carrier = Self::get_eth_carrier();
+            if carrier {
+                // Cable connected: give full 1000Mbps gigabit power even on battery!
+                if !Self::is_eth_bound() {
+                    let _ = fs::write("/sys/bus/pci/drivers/r8169/bind", "0000:02:00.0");
+                }
+                let _ = fs::write("/sys/bus/pci/devices/0000:02:00.0/power/control", "on");
+            } else {
+                // No cable: ensure runtime auto sleep
+                let _ = fs::write("/sys/bus/pci/devices/0000:02:00.0/power/control", "auto");
+            }
+        }
+
+        // 2. Wi-Fi Smart PowerSave
+        let wifi_pol = Self::read_policy("wifi", "auto_plug");
+        if wifi_pol == "auto_plug" {
+            let target_ps = if is_ac { "off" } else { "on" };
+            let _ = Command::new("iw").args(["dev", "wlo1", "set", "power_save", target_ps]).status();
+        }
+
+        // 3. GPU Runtime Control
+        let gpu_pol = Self::read_policy("gpu", "auto_plug");
+        if gpu_pol == "auto_plug" {
+            let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "auto");
+        }
+
+        Ok(())
+    }
+}

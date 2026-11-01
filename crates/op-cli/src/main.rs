@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use op_core::{
-    DisplayController, FanController, GpuController, PowerController, TelemetryCollector,
+    DisplayController, FanController, GpuController, PcieController, PowerController,
+    SensorController, TelemetryCollector,
 };
 use std::process::Command;
 
@@ -46,6 +47,24 @@ enum Commands {
     Gpu {
         /// Action: 'status', 'sleep', or 'allow'
         action: Option<String>,
+    },
+
+    /// Hardware Privacy & Peripheral Sensor Shield (Mic, Camera, Geolocation, Bluetooth)
+    Shield {
+        /// Sensor target: 'status', 'mic', 'cam', 'loc', or 'bt'
+        target: Option<String>,
+        /// Action: 'mute'/'unmute'/'auto' (mic), 'kill'/'enable'/'auto' (cam), 'block'/'allow'/'auto' (loc), 'off'/'on'/'auto' (bt)
+        action: Option<String>,
+    },
+
+    /// Granular Per-Device PCIe Slot Manager & Smart Plug-and-Play Power Orchestrator
+    Pcie {
+        /// Subcommand or device: 'list', 'status', 'set', 'eth', 'sd', 'wifi', 'gpu'
+        target: Option<String>,
+        /// Mode or device: 'auto', 'full', 'eco', 'disabled' (or device if target is 'set')
+        mode: Option<String>,
+        /// Mode when using 'op pcie set <dev> <mode>'
+        extra: Option<String>,
     },
 
     /// Show CPU temperature and thermal health
@@ -101,6 +120,8 @@ fn main() {
         Some(Commands::Power { action, level }) => handle_power(action, level, cli.json),
         Some(Commands::Display { action }) => handle_display(action, cli.json),
         Some(Commands::Gpu { action }) => handle_gpu(action, cli.json),
+        Some(Commands::Shield { target, action }) => handle_shield(target, action, cli.json),
+        Some(Commands::Pcie { target, mode, extra }) => handle_pcie(target, mode, extra, cli.json),
         Some(Commands::Temp) => handle_temp(cli.json),
         Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
         Some(Commands::Tune) => {
@@ -467,6 +488,173 @@ fn handle_telemetry(json: bool) {
         if let Some(f) = telem.fan {
             println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({}) · {:.1} W", f.cpu_rpm, f.gpu_rpm, f.mode, f.est_power_watts);
         }
+        println!(
+            "🛡️  Sensors Shield  : Mic {} · Cam {} · Loc {} · BT {}",
+            if telem.sensors.mic_muted { "Muted" } else { "Active" },
+            if telem.sensors.camera_killed { "Killed" } else { "Active" },
+            if telem.sensors.location_blocked { "Blocked" } else { "Active" },
+            if telem.sensors.bluetooth_off { "Off" } else { "Active" }
+        );
+        println!(
+            "⚡ PCIe Devices    : Ethernet {} · SD {} · Wi-Fi {} · dGPU {}",
+            if telem.pcie.iter().find(|d| d.id == "eth").map(|d| d.is_plugged).unwrap_or(false) { "Connected" } else { "Sleep" },
+            if telem.pcie.iter().find(|d| d.id == "sd").map(|d| d.runtime_status == "active").unwrap_or(false) { "Active" } else { "Sleep" },
+            if telem.pcie.iter().find(|d| d.id == "wifi").map(|d| d.extra_info.contains("PowerSave: On")).unwrap_or(false) { "PowerSave" } else { "MaxPerf" },
+            if telem.gpu.is_d3cold { "D3cold 0W" } else { "D0" }
+        );
         println!("══════════════════════════════════════════");
+    }
+}
+
+fn handle_shield(target: Option<String>, action: Option<String>, json: bool) {
+    let tgt = target.as_deref().unwrap_or("status").to_lowercase();
+
+    match tgt.as_str() {
+        "status" => {
+            let st = SensorController::get_status();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&st).unwrap());
+            } else {
+                println!("🛡️  HARDWARE PRIVACY & SENSOR SHIELD");
+                println!("══════════════════════════════════════════════════════");
+                println!(
+                    "🎤 Microphone     : {} [Policy: {}]",
+                    if st.mic_muted { "🔴 Muted (0.0W)" } else { "🟢 Active" },
+                    st.mic_policy
+                );
+                println!(
+                    "📷 Webcam Driver  : {} [Policy: {}]",
+                    if st.camera_killed { "🛡️  Hardware Kill (0.0W)" } else { "🟢 Active" },
+                    st.camera_policy
+                );
+                println!(
+                    "📍 Geolocation    : {} [Policy: {}]",
+                    if st.location_blocked { "🛑 Blocked (0.0W)" } else { "🌐 Active" },
+                    st.location_policy
+                );
+                println!(
+                    "📶 Bluetooth      : {} [Policy: {}]",
+                    if st.bluetooth_off { "🛑 Radio Off (0.0W)" } else { "⚡ Active" },
+                    st.bluetooth_policy
+                );
+                println!("══════════════════════════════════════════════════════");
+            }
+        }
+        "mic" => {
+            if let Some(act) = action {
+                match SensorController::set_mic_policy(&act) {
+                    Ok(_) => println!("✅ Microphone policy updated to '{}'", act),
+                    Err(e) => {
+                        eprintln!("Error setting microphone policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let st = SensorController::get_status();
+                println!("🎤 Microphone: {} [Policy: {}]", if st.mic_muted { "Muted" } else { "Active" }, st.mic_policy);
+            }
+        }
+        "cam" | "camera" => {
+            if let Some(act) = action {
+                match SensorController::set_camera_policy(&act) {
+                    Ok(_) => println!("✅ Camera policy updated to '{}'", act),
+                    Err(e) => {
+                        eprintln!("Error setting camera policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let st = SensorController::get_status();
+                println!("📷 Camera: {} [Policy: {}]", if st.camera_killed { "Hardware Kill" } else { "Active" }, st.camera_policy);
+            }
+        }
+        "loc" | "location" => {
+            if let Some(act) = action {
+                match SensorController::set_location_policy(&act) {
+                    Ok(_) => println!("✅ Geolocation policy updated to '{}'", act),
+                    Err(e) => {
+                        eprintln!("Error setting location policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let st = SensorController::get_status();
+                println!("📍 Geolocation: {} [Policy: {}]", if st.location_blocked { "Blocked" } else { "Active" }, st.location_policy);
+            }
+        }
+        "bt" | "bluetooth" => {
+            if let Some(act) = action {
+                match SensorController::set_bluetooth_policy(&act) {
+                    Ok(_) => println!("✅ Bluetooth policy updated to '{}'", act),
+                    Err(e) => {
+                        eprintln!("Error setting bluetooth policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let st = SensorController::get_status();
+                println!("📶 Bluetooth: {} [Policy: {}]", if st.bluetooth_off { "Radio Off" } else { "Active" }, st.bluetooth_policy);
+            }
+        }
+        other => {
+            eprintln!("Unknown shield target '{}'. Valid: status, mic, cam, loc, bt", other);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn handle_pcie(target: Option<String>, mode: Option<String>, extra: Option<String>, json: bool) {
+    let tgt = target.as_deref().unwrap_or("list").to_lowercase();
+
+    match tgt.as_str() {
+        "list" | "status" => {
+            let devs = PcieController::list_devices();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&devs).unwrap());
+            } else {
+                println!("⚡ GRANULAR PCIE SLOTS & PLUG-AND-PLAY ORCHESTRATOR");
+                println!("════════════════════════════════════════════════════════════════════════════════════════");
+                println!("{:<32} {:<14} {:<11} {:<12} {}", "DEVICE", "BDF", "STATE", "POLICY", "DETAIL");
+                println!("────────────────────────────────────────────────────────────────────────────────────────");
+                for d in devs {
+                    println!("{:<32} {:<14} {:<11} {:<12} {}", d.display_name, d.bdf, d.runtime_status, d.policy, d.extra_info);
+                }
+                println!("════════════════════════════════════════════════════════════════════════════════════════");
+            }
+        }
+        "set" => {
+            if let (Some(dev), Some(pol)) = (mode, extra) {
+                match PcieController::set_device_policy(&dev, &pol) {
+                    Ok(_) => println!("✅ PCIe device '{}' policy updated to '{}'", dev, pol),
+                    Err(e) => {
+                        eprintln!("Error setting PCIe policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                eprintln!("Usage: op pcie set <eth|sd|wifi|gpu> <auto|full|eco|disabled>");
+                std::process::exit(1);
+            }
+        }
+        "eth" | "sd" | "wifi" | "gpu" => {
+            if let Some(pol) = mode {
+                match PcieController::set_device_policy(&tgt, &pol) {
+                    Ok(_) => println!("✅ PCIe device '{}' policy updated to '{}'", tgt, pol),
+                    Err(e) => {
+                        eprintln!("Error setting PCIe policy: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let devs = PcieController::list_devices();
+                if let Some(d) = devs.iter().find(|d| d.id == tgt) {
+                    println!("⚡ {}: {} [Policy: {}] ({})", d.display_name, d.runtime_status, d.policy, d.extra_info);
+                }
+            }
+        }
+        other => {
+            eprintln!("Unknown pcie subcommand or device '{}'. Valid: list, eth, sd, wifi, gpu, set", other);
+            std::process::exit(1);
+        }
     }
 }

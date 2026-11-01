@@ -414,6 +414,11 @@ impl PowerController {
         let _ = fs::write("/tmp/op-power-mode", level.to_string());
         let _ = fs::write("/run/op-power-mode", level.to_string());
 
+        // Synchronize sensors and PCIe slot states with power status
+        let is_ac = Self::is_ac_online();
+        let _ = crate::sensors::SensorController::sync_sensors_with_power(is_ac);
+        let _ = crate::pcie::PcieController::sync_all_pcie(is_ac);
+
         Ok(())
     }
 

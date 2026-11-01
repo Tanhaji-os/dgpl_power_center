@@ -258,6 +258,65 @@ The NVIDIA RTX 2050 Mobile is wired via PCIe `0000:01:00.0`.
 
 ---
 
+## 🛡️ Hardware Privacy & Peripheral Sensor Shield (Mic, Camera, Geolocation, Bluetooth)
+
+The **Hardware Privacy & Peripheral Sensor Shield** (`crates/op-core/src/sensors.rs`) provides both automated battery conservation and manual hardware-level killswitches across all user sensors:
+
+| Sensor Device | Hardware / Subsystem Interface | Power Saving Mechanism | Privacy & Power Policies |
+|:---:|---|---|---|
+| **Microphone** | ALSA / PipeWire (`wpctl`) | Codec low-power sleep when muted | `🔴 Muted (0.0W)` · `🟢 Active` · `🔄 Auto-Mute on Bat` |
+| **Webcam** | USB `1-3:1.0`, `1-3:1.1` (`uvcvideo`) | Physical driver unbind cuts hardware VBUS draw; `/dev/video*` vanishes | `🛡️ Hardware Kill (0.0W)` · `🟢 Active` · `🔄 Auto Kill on Bat` |
+| **Geolocation** | Geoclue2 D-Bus & XDG Portal | Blocks background location queries and polling | `🛑 Blocked (0.0W)` · `🌐 Active` · `🔄 Auto-Block on Bat` |
+| **Bluetooth** | Linux `rfkill` subsystem | Radio RF power cutoff | `🛑 Radio Off (0.0W)` · `⚡ Active` · `🔄 Auto-Off on Bat` |
+
+### Architecture & Non-Root Control
+Permissions for driver bind/unbind are provided unprivileged via `/etc/tmpfiles.d/op-power.conf`, allowing immediate physical unbinding of the USB webcam interface without invoking sudo:
+```bash
+w /sys/bus/usb/drivers/uvcvideo/unbind - - - - 0664 root wheel
+w /sys/bus/usb/drivers/uvcvideo/bind - - - - 0664 root wheel
+```
+
+---
+
+## ⚡ Granular Per-Device PCIe Slot Management & Smart Plug-and-Play Power Orchestrator
+
+The **Granular PCIe Slot Manager** (`crates/op-core/src/pcie.rs`) decouples bus-level power from device-specific operational requirements, providing individual toggle states (`auto_plug`, `full_power`, `eco`, `disabled`) across all onboard PCIe peripherals:
+
+| Peripheral Slot | BDF / Driver | Intelligent Smart PnP Trigger | Granular Policy Options |
+|:---:|:---:|---|---|
+| **Realtek Gigabit Ethernet** | `0000:02:00.0` (`r8169`) | Carrier detect (`/sys/class/net/eno1/carrier`): Powers up to full 1000 Mbps gigabit on cable plug even on battery; enters D3hot 0.0W standby on unplug | `🔄 Active on Plug` · `⚡ Full 1000M` · `🍃 Eco (D3hot)` · `🛑 Hardware Unbind (0.0W)` |
+| **Realtek SD Card Reader** | `0000:04:00.0` (`rtsx_pci`) | Unbinds driver when unused; cuts interface power to 0.0W | `🔄 Auto Standby` · `⚡ Full Power` · `🛑 Unbound (0.0W)` |
+| **MediaTek MT7921 Wi-Fi 6** | `0000:03:00.0` (`mt7921e`) | 802.11ax IEEE dynamic power-save gating via `iw` | `🔄 Auto IEEE PS` · `⚡ Low-Ping Performance` · `🛑 Radio Off (0.0W)` |
+| **NVIDIA GeForce RTX 2050** | `0000:01:00.0` (`nvidia`) | D3cold PCIe power rail severance (0.0W) with process auto-cleanup | `🔄 Auto D3cold` · `⚡ D0 Active Mode` · `🛑 Force Clean D3cold (0.0W)` |
+
+---
+
+## 💻 CLI & TUI Interface Parity (op shield & op pcie)
+
+Every hardware control feature is exposed symmetrically via the `op` command line:
+
+```bash
+# Query sensor shield status
+op shield status
+
+# Toggle individual sensor policies
+op shield mic [mute|unmute|auto]
+op shield cam [kill|enable|auto]
+op shield loc [block|allow|auto]
+op shield bt  [off|on|auto]
+
+# Query granular PCIe devices and policies
+op pcie list
+
+# Set individual PCIe slot policies
+op pcie eth  [auto|full|eco|disabled]
+op pcie sd   [auto|full|disabled]
+op pcie wifi [auto|full|disabled]
+op pcie gpu  [auto|full|disabled]
+```
+
+---
+
 ## 🛠️ Systemd User Service Integration & Autostart
 
 The GUI and Tray daemon run as an unprivileged background user service:
