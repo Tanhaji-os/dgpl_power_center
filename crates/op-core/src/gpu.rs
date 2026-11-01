@@ -64,9 +64,17 @@ impl GpuController {
         default_path
     }
 
+    /// Check if NVIDIA discrete GPU is physically present on the PCI bus
+    pub fn is_device_present() -> bool {
+        Self::find_nvidia_pci_dir().exists()
+    }
+
     /// Read raw PCIe runtime power status without waking the GPU
     pub fn get_runtime_status() -> String {
         let pci_dir = Self::find_nvidia_pci_dir();
+        if !pci_dir.exists() {
+            return "offline".to_string();
+        }
         fs::read_to_string(pci_dir.join("power/runtime_status"))
             .unwrap_or_else(|_| "unknown".to_string())
             .trim()
@@ -76,6 +84,9 @@ impl GpuController {
     /// Read raw PCIe audio runtime power status without waking the GPU
     pub fn get_audio_runtime_status() -> String {
         let pci_dir = Self::find_nvidia_audio_pci_dir();
+        if !pci_dir.exists() {
+            return "offline".to_string();
+        }
         fs::read_to_string(pci_dir.join("power/runtime_status"))
             .unwrap_or_else(|_| "unknown".to_string())
             .trim()
@@ -84,10 +95,19 @@ impl GpuController {
 
     /// Read full GPU status
     pub fn get_status() -> GpuStatus {
+        if !Self::is_device_present() {
+            return GpuStatus {
+                runtime_status: "offline".to_string(),
+                is_d3cold: true,
+                est_power_watts: 0.0,
+                active_processes: Vec::new(),
+            };
+        }
+
         let runtime_status = Self::get_runtime_status();
         let audio_status = Self::get_audio_runtime_status();
-        let is_d3cold = runtime_status == "suspended"
-            && (audio_status == "suspended" || audio_status == "unknown" || audio_status == "unsupported");
+        let is_d3cold = (runtime_status == "suspended" || runtime_status == "offline")
+            && (audio_status == "suspended" || audio_status == "offline" || audio_status == "unknown" || audio_status == "unsupported");
 
         let est_power_watts = if is_d3cold {
             0.0
@@ -120,6 +140,10 @@ impl GpuController {
 
     /// Safely terminate applications holding the discrete GPU to allow D3cold sleep
     pub fn clean_sleep() -> Result<(), String> {
+        if !Self::is_device_present() {
+            return Ok(());
+        }
+
         // Enforce auto power control on both GPU core and GPU audio controller
         let vga_dir = Self::find_nvidia_pci_dir();
         let audio_dir = Self::find_nvidia_audio_pci_dir();
