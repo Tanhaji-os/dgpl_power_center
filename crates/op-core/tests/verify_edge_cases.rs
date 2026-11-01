@@ -127,6 +127,12 @@ fn test_dimension_5_telemetry_performance_benchmark() {
 
 #[test]
 fn test_dimension_6_sensors_shield() {
+    // Preserve user's original policies before testing
+    let orig_mic = SensorController::read_policy("mic", "disabled");
+    let orig_cam = SensorController::read_policy("camera", "disabled");
+    let orig_loc = SensorController::read_policy("location", "disabled");
+    let orig_bt = SensorController::read_policy("bluetooth", "disabled");
+
     // 1. Boundary / Negative tests
     assert!(SensorController::set_mic_policy("invalid").is_err(), "Invalid mic policy must fail");
     assert!(SensorController::set_camera_policy("invalid").is_err(), "Invalid camera policy must fail");
@@ -171,15 +177,22 @@ fn test_dimension_6_sensors_shield() {
     assert_eq!(st.location_policy, "enabled");
     assert_eq!(st.bluetooth_policy, "enabled");
 
-    // 7. Mandatory Teardown: Restore default clean state
-    let _ = SensorController::set_mic_policy("enabled");
-    let _ = SensorController::set_camera_policy("enabled");
-    let _ = SensorController::set_location_policy("disabled");
-    let _ = SensorController::set_bluetooth_policy("disabled");
+    // 7. Mandatory Teardown: Restore user's exact prior production policies
+    let _ = SensorController::set_mic_policy(&orig_mic);
+    let _ = SensorController::set_camera_policy(&orig_cam);
+    let _ = SensorController::set_location_policy(&orig_loc);
+    let _ = SensorController::set_bluetooth_policy(&orig_bt);
 }
 
 #[test]
 fn test_dimension_7_pcie_granular() {
+    // Preserve user's original PCIe policies before testing
+    let orig_eth = PcieController::read_policy("eth", "auto_plug");
+    let orig_sd = PcieController::read_policy("sd", "auto_plug");
+    let orig_wifi = PcieController::read_policy("wifi", "auto_plug");
+    let orig_gpu = PcieController::read_policy("gpu", "auto_plug");
+    let orig_usb = PcieController::read_policy("usb", "auto_plug");
+
     // 1. Boundary / Negative tests
     assert!(PcieController::set_device_policy("nonexistent", "auto").is_err(), "Invalid device must fail");
     assert!(PcieController::set_device_policy("eth", "invalid_policy").is_err(), "Invalid policy must fail");
@@ -219,10 +232,10 @@ fn test_dimension_7_pcie_granular() {
     assert!(PcieController::set_usb_policy("auto_plug").is_ok(), "Setting usb auto_plug must succeed");
     assert!(PcieController::is_usb_autosuspend_on(), "USB autosuspend must be on in auto_plug");
 
-    // 7. Mandatory Teardown: Restore all PCIe devices to auto_plug
-    let _ = PcieController::set_eth_policy("auto_plug");
-    let _ = PcieController::set_sd_policy("auto_plug");
-    let _ = PcieController::set_wifi_policy("auto_plug");
-    let _ = PcieController::set_gpu_policy("auto_plug");
-    let _ = PcieController::set_usb_policy("auto_plug");
+    // 7. Mandatory Teardown: Restore user's exact prior production policies
+    let _ = PcieController::set_eth_policy(&orig_eth);
+    let _ = PcieController::set_sd_policy(&orig_sd);
+    let _ = PcieController::set_wifi_policy(&orig_wifi);
+    let _ = PcieController::set_gpu_policy(&orig_gpu);
+    let _ = PcieController::set_usb_policy(&orig_usb);
 }

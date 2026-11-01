@@ -7,10 +7,11 @@ use std::path::Path;
 use std::process::Command;
 
 pub const PCIE_POLICY_DIR: &str = "/run/user/1000";
+pub const PERM_PCIE_POLICY_DIR: &str = "/home/vikas/.config/op/policies";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcieDeviceStatus {
-    pub id: String,                // "eth", "sd", "wifi", "gpu"
+    pub id: String,                // "eth", "sd", "wifi", "gpu", "usb"
     pub display_name: String,      // "Realtek Gigabit Ethernet (eno1)"
     pub bdf: String,               // "0000:02:00.0"
     pub driver: String,            // "r8169"
@@ -24,19 +25,51 @@ pub struct PcieController;
 
 impl PcieController {
     // ==========================================
-    // Policy Persistence Helpers
+    // Policy Persistence Helpers (2-Tier: tmpfs + ~/.config/op)
     // ==========================================
-    fn read_policy(name: &str, default_val: &str) -> String {
-        let path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
-        fs::read_to_string(&path)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| default_val.to_string())
+    pub fn read_policy(name: &str, default_val: &str) -> String {
+        let runtime_path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
+        if let Ok(s) = fs::read_to_string(&runtime_path) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let perm_path = format!("{}/op-policy-pcie-{}", PERM_PCIE_POLICY_DIR, name);
+        if let Ok(s) = fs::read_to_string(&perm_path) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        default_val.to_string()
     }
 
-    fn write_policy(name: &str, val: &str) {
+    pub fn write_policy(name: &str, val: &str) {
         let _ = fs::create_dir_all(PCIE_POLICY_DIR);
-        let path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
-        let _ = fs::write(&path, val);
+        let _ = fs::write(format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name), val);
+
+        let _ = fs::create_dir_all(PERM_PCIE_POLICY_DIR);
+        let _ = fs::write(format!("{}/op-policy-pcie-{}", PERM_PCIE_POLICY_DIR, name), val);
+    }
+
+    pub fn enforce_saved_policies() -> Result<(), String> {
+        let eth_pol = Self::read_policy("eth", "auto_plug");
+        let _ = Self::set_eth_policy(&eth_pol);
+
+        let sd_pol = Self::read_policy("sd", "auto_plug");
+        let _ = Self::set_sd_policy(&sd_pol);
+
+        let wifi_pol = Self::read_policy("wifi", "auto_plug");
+        let _ = Self::set_wifi_policy(&wifi_pol);
+
+        let gpu_pol = Self::read_policy("gpu", "auto_plug");
+        let _ = Self::set_gpu_policy(&gpu_pol);
+
+        let usb_pol = Self::read_policy("usb", "auto_plug");
+        let _ = Self::set_usb_policy(&usb_pol);
+
+        Ok(())
     }
 
     // ==========================================

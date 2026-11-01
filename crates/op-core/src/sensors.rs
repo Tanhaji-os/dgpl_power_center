@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 pub const SENSOR_POLICY_DIR: &str = "/run/user/1000";
+pub const PERM_SENSOR_POLICY_DIR: &str = "/home/vikas/.config/op/policies";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SensorStatus {
@@ -25,19 +26,48 @@ pub struct SensorController;
 
 impl SensorController {
     // ==========================================
-    // Policy Persistence Helpers
+    // Policy Persistence Helpers (2-Tier: tmpfs + ~/.config/op)
     // ==========================================
-    fn read_policy(name: &str, default_val: &str) -> String {
-        let path = format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name);
-        fs::read_to_string(&path)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| default_val.to_string())
+    pub fn read_policy(name: &str, default_val: &str) -> String {
+        let runtime_path = format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name);
+        if let Ok(s) = fs::read_to_string(&runtime_path) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let perm_path = format!("{}/op-policy-{}", PERM_SENSOR_POLICY_DIR, name);
+        if let Ok(s) = fs::read_to_string(&perm_path) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        default_val.to_string()
     }
 
-    fn write_policy(name: &str, val: &str) {
+    pub fn write_policy(name: &str, val: &str) {
         let _ = fs::create_dir_all(SENSOR_POLICY_DIR);
-        let path = format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name);
-        let _ = fs::write(&path, val);
+        let _ = fs::write(format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name), val);
+
+        let _ = fs::create_dir_all(PERM_SENSOR_POLICY_DIR);
+        let _ = fs::write(format!("{}/op-policy-{}", PERM_SENSOR_POLICY_DIR, name), val);
+    }
+
+    pub fn enforce_saved_policies() -> Result<(), String> {
+        let mic_pol = Self::read_policy("mic", "enabled");
+        let _ = Self::set_mic_policy(&mic_pol);
+
+        let cam_pol = Self::read_policy("camera", "enabled");
+        let _ = Self::set_camera_policy(&cam_pol);
+
+        let loc_pol = Self::read_policy("location", "disabled");
+        let _ = Self::set_location_policy(&loc_pol);
+
+        let bt_pol = Self::read_policy("bluetooth", "disabled");
+        let _ = Self::set_bluetooth_policy(&bt_pol);
+
+        Ok(())
     }
 
     // ==========================================

@@ -248,6 +248,10 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // Enforce saved hardware privacy and PCIe policies on GUI launch
+    let _ = SensorController::enforce_saved_policies();
+    let _ = PcieController::enforce_saved_policies();
+
     // Initial load
     update_ui();
 

@@ -60,6 +60,9 @@ impl OpTray {
             is_d3cold: true,
             active_gpu_apps: 0,
         };
+        // Enforce user saved hardware privacy and PCIe policies on startup
+        let _ = SensorController::enforce_saved_policies();
+        let _ = PcieController::enforce_saved_policies();
         tray.update_power_state();
         tray
     }
