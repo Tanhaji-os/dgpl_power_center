@@ -39,6 +39,68 @@ fn fan_pct_meta(pct: u8) -> (&'static str, &'static str, Color) {
     }
 }
 
+fn cpu_temp_color(temp_c: f32) -> (Color, bool) {
+    if temp_c < 55.0 {
+        (Color::from_argb_u8(255, 0, 230, 118), false) // Cool Green (<55°C)
+    } else if temp_c < 70.0 {
+        (Color::from_argb_u8(255, 255, 171, 0), false) // Warm Gold (55-70°C)
+    } else if temp_c < 82.0 {
+        (Color::from_argb_u8(255, 255, 109, 0), false) // Hot Orange (70-82°C)
+    } else {
+        (Color::from_argb_u8(255, 255, 23, 68), true)   // Glowing Red Alert (>=82°C)
+    }
+}
+
+fn battery_level_color(percent: u8, ac_online: bool) -> (Color, bool) {
+    if ac_online {
+        (Color::from_argb_u8(255, 0, 230, 118), false) // AC Green
+    } else if percent > 50 {
+        (Color::from_argb_u8(255, 0, 230, 118), false) // Healthy Green (>50%)
+    } else if percent > 25 {
+        (Color::from_argb_u8(255, 255, 171, 0), false) // Warning Amber (25-50%)
+    } else if percent > 12 {
+        (Color::from_argb_u8(255, 255, 109, 0), false) // Low Orange (12-25%)
+    } else {
+        (Color::from_argb_u8(255, 255, 23, 68), true)   // Critical Red Alert (<=12%)
+    }
+}
+
+fn discharge_rate_color(watts: f32, ac_online: bool) -> Color {
+    if ac_online {
+        Color::from_argb_u8(255, 0, 229, 255) // Cyan
+    } else if watts < 6.0 {
+        Color::from_argb_u8(255, 0, 230, 118) // Ultra-Eco Green (<6W)
+    } else if watts < 12.0 {
+        Color::from_argb_u8(255, 0, 229, 255) // Balanced Cyan (6-12W)
+    } else if watts < 20.0 {
+        Color::from_argb_u8(255, 255, 171, 0) // Heavy Amber (12-20W)
+    } else {
+        Color::from_argb_u8(255, 255, 82, 82) // Severe Discharge Red (>=20W)
+    }
+}
+
+fn fan_accent_color(max_rpm: u32) -> Color {
+    if max_rpm == 0 {
+        Color::from_argb_u8(255, 0, 229, 255) // Silent Cyan
+    } else if max_rpm < 2800 {
+        Color::from_argb_u8(255, 0, 230, 118) // Quiet Green
+    } else if max_rpm < 4200 {
+        Color::from_argb_u8(255, 255, 171, 0) // Balanced Gold
+    } else {
+        Color::from_argb_u8(255, 255, 82, 82) // Turbo Red
+    }
+}
+
+fn gpu_status_color(is_d3: bool, ac_online: bool) -> Color {
+    if is_d3 {
+        Color::from_argb_u8(255, 0, 230, 118) // Emerald Green (0.0W Sleep)
+    } else if ac_online {
+        Color::from_argb_u8(255, 224, 64, 251) // Neon Violet (D0 on AC)
+    } else {
+        Color::from_argb_u8(255, 255, 109, 0) // Warning Orange (D0 Parasitic Drain on Battery!)
+    }
+}
+
 pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
     let app = AppWindow::new()?;
 
@@ -59,14 +121,21 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_power_source_color(Color::from_argb_u8(255, 0, 229, 255));
             }
 
-            // Battery
+            // Battery with dynamic color & critical alert
+            let (bat_col, bat_alert) = battery_level_color(pwr.battery_percent, pwr.ac_online);
             app.set_battery_percent_str(format!("{}%", pwr.battery_percent).into());
+            app.set_battery_color(bat_col);
+            app.set_battery_alert(bat_alert);
             app.set_battery_energy_str(pwr.energy_summary_str().into());
             app.set_discharge_watts_str(format!("{:.1} W", pwr.discharge_watts).into());
+            app.set_discharge_watts_color(discharge_rate_color(pwr.discharge_watts, pwr.ac_online));
             app.set_est_time_str(pwr.est_time_str().into());
 
-            // CPU
+            // CPU with temperature-based gradations & glowing red alert (>82°C)
+            let (cpu_col, cpu_alert) = cpu_temp_color(telem.cpu_temp_c);
             app.set_cpu_temp_str(format!("{:.1} °C", telem.cpu_temp_c).into());
+            app.set_cpu_temp_color(cpu_col);
+            app.set_cpu_temp_alert(cpu_alert);
             app.set_cpu_freq_str(format!("{} MHz", pwr.current_freq_mhz).into());
             app.set_cpu_max_freq_str(format!("{} MHz", pwr.scaling_max_freq_mhz).into());
             app.set_cpu_epp_str(pwr.current_epp.clone().into());
@@ -80,6 +149,8 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             app.set_fan_mode_str(fan_mode.into());
             app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", cpu_rpm, gpu_rpm).into());
             app.set_fan_watts_str(format!("{:.1} W", fan_watts).into());
+            let max_fan_rpm = cpu_rpm.max(gpu_rpm);
+            app.set_fan_accent_color(fan_accent_color(max_fan_rpm));
 
             if pwm1_enable == 2 {
                 app.set_fan_is_auto(true);
@@ -102,14 +173,10 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_fan_slider_color(col);
             }
 
-            // GPU
+            // GPU with power-state aware color
             let is_d3 = telem.gpu.is_d3cold;
             let gpu_str = if is_d3 { "D3cold (0.0W Sleep)" } else { "D0 Active (~4.1W)" };
-            let gpu_color = if is_d3 {
-                Color::from_argb_u8(255, 0, 230, 118)
-            } else {
-                Color::from_argb_u8(255, 224, 64, 251)
-            };
+            let gpu_color = gpu_status_color(is_d3, pwr.ac_online);
             app.set_gpu_status_str(gpu_str.into());
             app.set_gpu_color(gpu_color);
 
@@ -323,11 +390,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         let telem = TelemetryCollector::collect();
                         let is_d3 = telem.gpu.is_d3cold;
                         let gpu_str = if is_d3 { "D3cold (0.0W Sleep)" } else { "D0 Active (~4.1W)" };
-                        let gpu_color = if is_d3 {
-                            Color::from_argb_u8(255, 0, 230, 118)
-                        } else {
-                            Color::from_argb_u8(255, 224, 64, 251)
-                        };
+                        let gpu_color = gpu_status_color(is_d3, telem.power.ac_online);
                         app.set_gpu_status_str(gpu_str.into());
                         app.set_gpu_color(gpu_color);
                         app.set_banner_text(if is_d3 {

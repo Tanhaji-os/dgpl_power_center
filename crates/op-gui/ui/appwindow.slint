@@ -3,12 +3,15 @@ import { Button, Slider, HorizontalBox, VerticalBox, ScrollView } from "std-widg
 component GlassCard inherits Rectangle {
     in property <string> title: "";
     in property <color> accent_color: #00e5ff;
+    in property <bool> is_alert: false;
     
-    background: #141724ee;
+    background: root.is_alert ? #2a0b12ee : #141724ee;
     border-radius: 12px;
-    border-width: 1px;
-    border-color: #262c40;
+    border-width: root.is_alert ? 1.5px : 1px;
+    border-color: root.is_alert ? #ff1744 : #262c40;
     clip: true;
+    animate border-color { duration: 150ms; }
+    animate background { duration: 150ms; }
 
     VerticalLayout {
         padding: 14px;
@@ -26,7 +29,7 @@ component GlassCard inherits Rectangle {
                 text: root.title;
                 font-size: 11px;
                 font-weight: 700;
-                color: #8c96b5;
+                color: root.is_alert ? #ff5252 : #8c96b5;
                 letter-spacing: 0.5px;
             }
         }
@@ -151,10 +154,11 @@ component DialTick inherits Rectangle {
     callback clicked();
 
     property <bool> is_selected: root.lvl == root.cur_lvl;
-    background: root.is_selected ? #00e5ff33 : (touch.has-hover ? #252c42 : #161a29);
+    property <color> tier_color: root.lvl >= 9 ? #ff5252 : (root.lvl >= 6 ? #00e5ff : #00e676);
+    background: root.is_selected ? root.tier_color.transparentize(80%) : (touch.has-hover ? #252c42 : #161a29);
     border-radius: 6px;
     border-width: 1px;
-    border-color: root.is_selected ? #00e5ff : (touch.has-hover ? #3a4568 : #23293d);
+    border-color: root.is_selected ? root.tier_color : (touch.has-hover ? #3a4568 : #23293d);
     horizontal-stretch: 1;
     height: 24px;
     animate background { duration: 100ms; }
@@ -168,7 +172,7 @@ component DialTick inherits Rectangle {
         text: root.label;
         font-size: 10px;
         font-weight: root.is_selected ? 800 : 600;
-        color: root.is_selected ? #00e5ff : (touch.has-hover ? #ffffff : #7c88a8);
+        color: root.is_selected ? root.tier_color : (touch.has-hover ? #ffffff : #7c88a8);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -185,11 +189,16 @@ export component AppWindow inherits Window {
     in-out property <string> power_source_text: "🔋 On Battery Power";
     in-out property <color> power_source_color: #00e676;
     in-out property <string> battery_percent_str: "60%";
+    in-out property <color> battery_color: #00e676;
+    in-out property <bool> battery_alert: false;
     in-out property <string> battery_energy_str: "25.8 / 43.2 Wh";
     in-out property <string> discharge_watts_str: "7.7 W";
+    in-out property <color> discharge_watts_color: #ffffff;
     in-out property <string> est_time_str: "Est. 3h 20m remaining";
 
     in-out property <string> cpu_temp_str: "48.2 °C";
+    in-out property <color> cpu_temp_color: #00e676;
+    in-out property <bool> cpu_temp_alert: false;
     in-out property <string> cpu_freq_str: "1397 MHz";
     in-out property <string> cpu_max_freq_str: "1500 MHz";
     in-out property <string> cpu_epp_str: "power";
@@ -197,6 +206,7 @@ export component AppWindow inherits Window {
     in-out property <string> fan_mode_str: "Dynamic Auto";
     in-out property <string> fan_speeds_str: "CPU 0 RPM · GPU 0 RPM";
     in-out property <string> fan_watts_str: "0.0 W";
+    in-out property <color> fan_accent_color: #7c4dff;
 
     in-out property <string> gpu_status_str: "D3cold (0.0W Sleep)";
     in-out property <color> gpu_color: #00e676;
@@ -311,7 +321,8 @@ export component AppWindow inherits Window {
                     // Battery Card
                     GlassCard {
                         title: "BATTERY & ACTIVE POWER";
-                        accent_color: root.power_source_color;
+                        accent_color: root.battery_color;
+                        is_alert: root.battery_alert;
                         horizontal-stretch: 1;
 
                         HorizontalLayout {
@@ -322,7 +333,7 @@ export component AppWindow inherits Window {
                                     text: root.battery_percent_str;
                                     font-size: 24px;
                                     font-weight: 800;
-                                    color: root.power_source_color;
+                                    color: root.battery_color;
                                 }
                                 Text {
                                     text: root.battery_energy_str;
@@ -337,7 +348,7 @@ export component AppWindow inherits Window {
                                     text: root.discharge_watts_str;
                                     font-size: 16px;
                                     font-weight: 700;
-                                    color: #ffffff;
+                                    color: root.discharge_watts_color;
                                 }
                                 Text {
                                     text: root.est_time_str;
@@ -352,7 +363,8 @@ export component AppWindow inherits Window {
                     // CPU Thermals Card
                     GlassCard {
                         title: "CPU THERMALS & GOVERNOR";
-                        accent_color: #ffab00;
+                        accent_color: root.cpu_temp_color;
+                        is_alert: root.cpu_temp_alert;
                         horizontal-stretch: 1;
 
                         HorizontalLayout {
@@ -363,7 +375,7 @@ export component AppWindow inherits Window {
                                     text: root.cpu_temp_str;
                                     font-size: 24px;
                                     font-weight: 800;
-                                    color: #ffab00;
+                                    color: root.cpu_temp_color;
                                 }
                                 Text {
                                     text: "EPP: " + root.cpu_epp_str;
@@ -399,7 +411,7 @@ export component AppWindow inherits Window {
                     // Fans Card
                     GlassCard {
                         title: "DUAL ACTIVE FANS";
-                        accent_color: #7c4dff;
+                        accent_color: root.fan_accent_color;
                         horizontal-stretch: 1;
 
                         VerticalLayout {
@@ -416,13 +428,13 @@ export component AppWindow inherits Window {
                                     text: root.fan_watts_str + " Power";
                                     font-size: 12px;
                                     font-weight: 800;
-                                    color: #b388ff;
+                                    color: root.fan_accent_color;
                                 }
                             }
                             Text {
                                 text: root.fan_speeds_str;
                                 font-size: 11px;
-                                color: #b388ff;
+                                color: root.fan_accent_color;
                                 font-weight: 600;
                             }
                         }

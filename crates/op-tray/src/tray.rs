@@ -27,6 +27,7 @@ pub struct OpTray {
     pub display_hz: String,
     pub display_override: String,
     pub fan_mode: String,
+    pub fan_watts: f32,
     pub cpu_rpm: u32,
     pub gpu_rpm: u32,
     pub is_d3cold: bool,
@@ -49,6 +50,7 @@ impl OpTray {
             display_hz: "60".to_string(),
             display_override: "auto".to_string(),
             fan_mode: "Auto (BIOS Curve)".to_string(),
+            fan_watts: 0.0,
             cpu_rpm: 0,
             gpu_rpm: 0,
             is_d3cold: true,
@@ -85,10 +87,10 @@ impl OpTray {
     pub fn update_power_state(&mut self) -> bool {
         let telem = TelemetryCollector::collect();
         let pwr = &telem.power;
-        let (cpu_rpm, gpu_rpm, fan_mode) = if let Some(ref f) = telem.fan {
-            (f.cpu_rpm, f.gpu_rpm, f.mode.clone())
+        let (cpu_rpm, gpu_rpm, fan_mode, fan_watts) = if let Some(ref f) = telem.fan {
+            (f.cpu_rpm, f.gpu_rpm, f.mode.clone(), f.est_power_watts)
         } else {
-            (0, 0, "Unknown".to_string())
+            (0, 0, "Unknown".to_string(), 0.0)
         };
 
         let fan_is_turbo = fan_mode.contains("Max") || fan_mode.contains("Turbo");
@@ -102,7 +104,9 @@ impl OpTray {
             || self.display_hz != telem.display_hz
             || self.display_override != override_setting
             || self.fan_is_turbo != fan_is_turbo
-            || self.is_d3cold != is_d3;
+            || self.is_d3cold != is_d3
+            || (self.discharge_watts - pwr.discharge_watts).abs() > 0.3
+            || (self.cpu_temp_c - telem.cpu_temp_c).abs() > 1.0;
 
         // Auto-sync display refresh rate when AC transitions and override is "auto"
         if override_setting == "auto" && self.ac_online != pwr.ac_online {
@@ -124,6 +128,7 @@ impl OpTray {
         self.display_hz = telem.display_hz;
         self.display_override = override_setting;
         self.fan_mode = fan_mode;
+        self.fan_watts = fan_watts;
         self.cpu_rpm = cpu_rpm;
         self.gpu_rpm = gpu_rpm;
         self.is_d3cold = is_d3;
@@ -200,7 +205,7 @@ impl Tray for OpTray {
             icon_pixmap: Vec::new(),
             title: "👑 OP Workstation Cockpit".to_string(),
             description: format!(
-                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n⏱️ {}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM)\n🖥️ Display: {} Hz",
+                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n⏱️ {}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM · {:.1} W)\n🖥️ Display: {} Hz",
                 lvl,
                 self.dial_name,
                 self.energy_summary_str,
@@ -211,6 +216,7 @@ impl Tray for OpTray {
                 self.fan_mode,
                 self.cpu_rpm,
                 self.gpu_rpm,
+                self.fan_watts,
                 self.display_hz
             ),
         }
@@ -347,7 +353,7 @@ impl Tray for OpTray {
         // 3. Dual Active Fans Submenu
         let fan_items = vec![
             StandardItem {
-                label: format!("Current Speed: CPU {} RPM · GPU {} RPM", self.cpu_rpm, self.gpu_rpm),
+                label: format!("Current: CPU {} RPM · GPU {} RPM (~{:.1} W)", self.cpu_rpm, self.gpu_rpm, self.fan_watts),
                 enabled: false,
                 ..Default::default()
             }
@@ -364,7 +370,7 @@ impl Tray for OpTray {
             }
             .into(),
             CheckmarkItem {
-                label: "🤫 Silent (0 RPM Low-Power - pwm1_enable=1)".to_string(),
+                label: "🤫 Silent (0% PWM · 0.0W - pwm1_enable=1)".to_string(),
                 checked: self.fan_mode.contains("Silent") || self.fan_mode.contains("0%"),
                 activate: Box::new(|this: &mut Self| {
                     let _ = FanController::set_silent();
@@ -374,7 +380,27 @@ impl Tray for OpTray {
             }
             .into(),
             CheckmarkItem {
-                label: "🌪️ Max Turbo (100% PWM Airflow - pwm1_enable=0)".to_string(),
+                label: "🍃 Quiet (35% PWM · ~0.6W)".to_string(),
+                checked: self.fan_mode.contains("35%"),
+                activate: Box::new(|this: &mut Self| {
+                    let _ = FanController::set_percent(35);
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "⚡ High (70% PWM · ~2.8W)".to_string(),
+                checked: self.fan_mode.contains("70%"),
+                activate: Box::new(|this: &mut Self| {
+                    let _ = FanController::set_percent(70);
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "🌪️ Max Turbo (100% PWM · ~5.0W - pwm1_enable=0)".to_string(),
                 checked: self.fan_mode.contains("Max") || self.fan_mode.contains("Turbo"),
                 activate: Box::new(|this: &mut Self| {
                     let _ = FanController::set_max();
