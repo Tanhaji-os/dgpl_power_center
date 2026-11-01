@@ -232,7 +232,16 @@ fn test_dimension_7_pcie_granular() {
     assert!(PcieController::set_usb_policy("auto_plug").is_ok(), "Setting usb auto_plug must succeed");
     assert!(PcieController::is_usb_autosuspend_on(), "USB autosuspend must be on in auto_plug");
 
-    // 7. Mandatory Teardown: Restore user's exact prior production policies
+    // 7. NVIDIA Discrete GPU & Audio Dual-Function Power Gating
+    assert!(PcieController::set_gpu_policy("disabled").is_ok(), "Setting gpu disabled must succeed");
+    let vga_pci = GpuController::find_nvidia_pci_dir();
+    let audio_pci = GpuController::find_nvidia_audio_pci_dir();
+    let vga_ctrl = std::fs::read_to_string(vga_pci.join("power/control")).unwrap_or_default();
+    let audio_ctrl = std::fs::read_to_string(audio_pci.join("power/control")).unwrap_or_default();
+    assert_eq!(vga_ctrl.trim(), "auto", "VGA power/control must be auto on disabled/sleep");
+    assert_eq!(audio_ctrl.trim(), "auto", "Audio power/control must be auto on disabled/sleep");
+
+    // 8. Mandatory Teardown: Restore user's exact prior production policies
     let _ = PcieController::set_eth_policy(&orig_eth);
     let _ = PcieController::set_sd_policy(&orig_sd);
     let _ = PcieController::set_wifi_policy(&orig_wifi);

@@ -835,6 +835,15 @@ impl Tray for OpTray {
                 ],
                 "gpu" => vec![
                     CheckmarkItem {
+                        label: "🛑 Force Clean D3cold (0.0W Default)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_gpu_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
                         label: "🔄 Auto D3cold (0.0W Sleep)".to_string(),
                         checked: dev.policy == "auto_plug",
                         activate: Box::new(|this: &mut Self| {
@@ -848,15 +857,6 @@ impl Tray for OpTray {
                         checked: dev.policy == "full_power",
                         activate: Box::new(|this: &mut Self| {
                             let _ = PcieController::set_gpu_policy("full_power");
-                            this.update_power_state();
-                        }),
-                        ..Default::default()
-                    }.into(),
-                    CheckmarkItem {
-                        label: "🛑 Force Clean D3cold (0.0W)".to_string(),
-                        checked: dev.policy == "disabled",
-                        activate: Box::new(|this: &mut Self| {
-                            let _ = PcieController::set_gpu_policy("disabled");
                             this.update_power_state();
                         }),
                         ..Default::default()

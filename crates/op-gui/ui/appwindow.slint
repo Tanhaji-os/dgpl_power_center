@@ -989,22 +989,22 @@ export component AppWindow inherits Window {
                                 width: 85px;
                             }
                             ActionButton {
+                                text: root.gpu_pcie_policy == "disabled" ? "🛑 Force 0.0W (Def)" : "🛑 Force 0.0W";
+                                is_active: root.gpu_pcie_policy == "disabled";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("gpu", "disabled"); }
+                            }
+                            ActionButton {
                                 text: root.gpu_pcie_policy == "auto_plug" ? "🔄 Auto D3cold" : "🔄 Auto Sleep";
                                 is_active: root.gpu_pcie_policy == "auto_plug";
-                                active_color: #00e676;
+                                active_color: #00e5ff;
                                 clicked => { root.set_pcie_policy("gpu", "auto_plug"); }
                             }
                             ActionButton {
                                 text: "⚡ D0 Active";
                                 is_active: root.gpu_pcie_policy == "full_power";
-                                active_color: #00e5ff;
+                                active_color: #ffab00;
                                 clicked => { root.set_pcie_policy("gpu", "full_power"); }
-                            }
-                            ActionButton {
-                                text: root.gpu_pcie_policy == "disabled" ? "🛑 Force 0.0W" : "🛑 Clean Sleep";
-                                is_active: root.gpu_pcie_policy == "disabled";
-                                active_color: #e040fb;
-                                clicked => { root.set_pcie_policy("gpu", "disabled"); }
                             }
                         }
 

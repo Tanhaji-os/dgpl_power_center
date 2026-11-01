@@ -39,6 +39,31 @@ impl GpuController {
         default_path
     }
 
+    /// Discover NVIDIA discrete GPU High Definition Audio PCI device directory dynamically
+    pub fn find_nvidia_audio_pci_dir() -> PathBuf {
+        let default_path = PathBuf::from("/sys/bus/pci/devices/0000:01:00.1");
+        if default_path.exists() {
+            return default_path;
+        }
+
+        let pci_dir = Path::new("/sys/bus/pci/devices");
+        if let Ok(entries) = fs::read_dir(pci_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(v) = fs::read_to_string(p.join("vendor")) {
+                    if v.trim().eq_ignore_ascii_case("0x10de") {
+                        if let Ok(c) = fs::read_to_string(p.join("class")) {
+                            if c.trim().starts_with("0x0403") {
+                                return p;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        default_path
+    }
+
     /// Read raw PCIe runtime power status without waking the GPU
     pub fn get_runtime_status() -> String {
         let pci_dir = Self::find_nvidia_pci_dir();
@@ -48,10 +73,21 @@ impl GpuController {
             .to_string()
     }
 
+    /// Read raw PCIe audio runtime power status without waking the GPU
+    pub fn get_audio_runtime_status() -> String {
+        let pci_dir = Self::find_nvidia_audio_pci_dir();
+        fs::read_to_string(pci_dir.join("power/runtime_status"))
+            .unwrap_or_else(|_| "unknown".to_string())
+            .trim()
+            .to_string()
+    }
+
     /// Read full GPU status
     pub fn get_status() -> GpuStatus {
         let runtime_status = Self::get_runtime_status();
-        let is_d3cold = runtime_status == "suspended";
+        let audio_status = Self::get_audio_runtime_status();
+        let is_d3cold = runtime_status == "suspended"
+            && (audio_status == "suspended" || audio_status == "unknown" || audio_status == "unsupported");
 
         let est_power_watts = if is_d3cold {
             0.0
@@ -84,6 +120,12 @@ impl GpuController {
 
     /// Safely terminate applications holding the discrete GPU to allow D3cold sleep
     pub fn clean_sleep() -> Result<(), String> {
+        // Enforce auto power control on both GPU core and GPU audio controller
+        let vga_dir = Self::find_nvidia_pci_dir();
+        let audio_dir = Self::find_nvidia_audio_pci_dir();
+        let _ = fs::write(vga_dir.join("power/control"), "auto");
+        let _ = fs::write(audio_dir.join("power/control"), "auto");
+
         // Display servers and system daemons are strictly immune
         // 1. Terminate Flatpak mission center root and process group
         let _ = Command::new("flatpak").args(["kill", "io.missioncenter.MissionCenter"]).status();
@@ -108,6 +150,10 @@ impl GpuController {
                 }
             }
         }
+
+        // Re-affirm auto after terminating blocking processes
+        let _ = fs::write(vga_dir.join("power/control"), "auto");
+        let _ = fs::write(audio_dir.join("power/control"), "auto");
 
         Ok(())
     }

@@ -63,7 +63,7 @@ impl PcieController {
         let wifi_pol = Self::read_policy("wifi", "auto_plug");
         let _ = Self::set_wifi_policy(&wifi_pol);
 
-        let gpu_pol = Self::read_policy("gpu", "auto_plug");
+        let gpu_pol = Self::read_policy("gpu", "disabled");
         let _ = Self::set_gpu_policy(&gpu_pol);
 
         let usb_pol = Self::read_policy("usb", "auto_plug");
@@ -199,20 +199,27 @@ impl PcieController {
     // 4. NVIDIA RTX 2050 Mobile (0000:01:00.0)
     // ==========================================
     pub fn set_gpu_policy(policy: &str) -> Result<(), String> {
+        let vga_dir = crate::gpu::GpuController::find_nvidia_pci_dir();
+        let audio_dir = crate::gpu::GpuController::find_nvidia_audio_pci_dir();
+
         match policy {
             "disabled" | "force_sleep" | "0w" => {
                 Self::write_policy("gpu", "disabled");
+                let _ = fs::write(vga_dir.join("power/control"), "auto");
+                let _ = fs::write(audio_dir.join("power/control"), "auto");
                 let _ = crate::gpu::GpuController::clean_sleep();
                 Ok(())
             }
             "full_power" | "d0" => {
                 Self::write_policy("gpu", "full_power");
-                let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "on");
+                let _ = fs::write(vga_dir.join("power/control"), "on");
+                let _ = fs::write(audio_dir.join("power/control"), "on");
                 Ok(())
             }
             "auto_plug" | "auto" => {
                 Self::write_policy("gpu", "auto_plug");
-                let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "auto");
+                let _ = fs::write(vga_dir.join("power/control"), "auto");
+                let _ = fs::write(audio_dir.join("power/control"), "auto");
                 Ok(())
             }
             _ => Err("Invalid GPU policy. Use 'auto_plug', 'full_power', or 'disabled'".to_string()),
