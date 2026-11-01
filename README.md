@@ -1,265 +1,186 @@
-# 🚀 op_llm_run: Optimal Local LLM & Autonomous Agent Stack
+# 🚀 op_llm_run: Workstation Power Center & Local LLM Optimization Stack
+<!-- Canonical Engineering SSOT for Linux Battery Optimization, Fan Control & Workstation Performance -->
 
-An engineered, high-throughput local LLM execution engine and agent orchestration stack optimized for consumer GPUs (**NVIDIA RTX 2050 4GB VRAM**) with zero cloud dependencies. Includes a full-stack **Mac-smooth workstation optimizer** with a **1–10 Calibrated Power Scaling Dial**, **Thermal Guard**, and **reboot auto-reset** for zero-lag desktop responsiveness on 8GB RAM.
+An engineered, high-performance native Rust power management control center, thermal supervisor, and local LLM execution engine optimized for consumer hybrid laptops (**AMD Ryzen 5 7535HS + NVIDIA GeForce RTX 2050 Mobile**) with zero cloud dependencies. 
 
----
-
-## ⚡ Key Capabilities
-
-- **Inference Engines**:
-  - **`engines/llama-cpp`**: Bleeding-edge CUDA server supporting `spark2_5` GGUF architecture with 64K context window and Flash Attention.
-  - **`engines/ollama`**: Dynamic LRU GPU model switcher hosting Qwen 3.5, Granite 4, Ministral, and Olmo fleets.
-- **Autonomous Agent Layer**:
-  - **`agents/hermes-agent`**: Multi-stage Debian latest container with Node 26 SPA Dashboard (`http://127.0.0.1:9119`) and full CLI REPL.
-- **Intelligent GPU Orchestrator**:
-  - **`orchestrator/switch_gpu_mode.sh`**: Single-command VRAM mode switcher (Dedicated Spark, Dedicated Ollama, Hybrid Split VRAM).
-- **Mac-Smooth Workstation Optimizer**:
-  - **`orchestrator/system_tune.sh`**: Kernel sysctl, ZRAM, THP, zswap elimination, priority scheduling, and systemd-oomd anti-freeze.
-  - **`orchestrator/power_tune.sh`**: 1–10 Calibrated Power Scaling Dial, Named Profiles (`ac`, `bat`, `super`, `super+`), Thermal Guard telemetry, and tmpfs reboot auto-reset.
-- **Strict Resource Boundaries**:
-  - Hard-capped host RAM at **1 GB max (`--memory="1g"`)** per container.
-  - Pinned 8 CPU cores (`--cpuset-cpus="0-7"`).
-  - VRAM budget optimized for 4GB memory envelopes.
+Closes the traditional Linux battery drain gap, delivering **13.5+ hours of real-world endurance on a 40.5 Wh battery (<3.0W discharge)**, coupled with a Mac-smooth 60 FPS desktop feel, zero-snapback dual active fan controls, intelligent CPU Auto Power Sync, and dynamic wall-clock exhaustion projections.
 
 ---
 
-## 📁 Repository Layout
+## 🏛️ 7-Crate Native Rust Workspace Architecture
+
+The entire hardware control plane, desktop UI, tray daemon, and CLI tools are implemented in a high-throughput, memory-safe Rust workspace:
 
 ```
-op_llm_run/
-├── README.md                      # Master documentation & quickstart
-├── op.sh                          # 👑 Unified CLI control tool (symlinked to /usr/local/bin/op)
-├── .gitignore                     # Git ignore rules for models, weights, env
-├── agents/
-│   └── hermes-agent/
-│       ├── Dockerfile.debian      # Multi-stage Debian latest + Node 26 + UV build
-│       ├── run_hermes.sh          # Interactive CLI launcher
-│       └── run_hermes_web.sh      # Web Dashboard launcher (Port 9119)
-├── engines/
-│   ├── llama-cpp/
-│   │   └── run_spark_gpu.sh       # Spark-X2.5-4B CUDA llama-server launcher (Port 8085)
-│   └── ollama/
-│       └── run_ollama_gpu.sh      # Ollama Fleet GPU runner (Port 11434)
-├── orchestrator/
-│   ├── system_tune.sh             # Mac-smooth kernel/memory/priority optimizer
-│   ├── power_tune.sh              # 1–10 Power Dial, named profiles, auto & thermals
-│   ├── switch_gpu_mode.sh         # Interactive GPU mode & VRAM orchestrator
-│   ├── stop_all.sh                # Graceful container shutdown & VRAM reclaim
-│   └── status.sh                  # Live GPU, telemetry & container reporter
-├── configs/
-│   ├── hermes_config.yaml         # Multi-provider Hermes configuration
-│   └── hermes.env.example         # Environment template
-├── benchmarks/
-│   ├── benchmark_spark.py         # Automated inference benchmarking tool
-│   └── *.json                     # Verified benchmark results (Spark, Gemma 4, DGPL)
-├── drivers/
-│   └── hp-wmi-patch/              # 🌪️ Out-of-tree HP WMI Dual Fan & ACPI Profile driver
-│       ├── hp-wmi.c               # Patched driver adding Victus Board 8C30 whitelist
-│       ├── Makefile               # Kernel build script with updates/ target
-│       ├── 0001-platform-x86-*.patch # Upstream-ready kernel patch
-│       └── README.md              # Driver compilation & sysfs guide
-└── docs/
-    ├── POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md # 🔋 Full hardware power & battery guide
-    ├── UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md        # 🐧 Kernel upstream submission runbook
-    ├── SYSTEM_OPTIMIZATION.md     # 🧠 Comprehensive workstation tuning reference
-    ├── ARCHITECTURE.md            # Hardware topology & memory layout
-    ├── VRAM_MANAGEMENT_POSTMORTEM.md # 4GB VRAM allocation analysis & post-mortem
-    ├── BENCHMARK_ANALYSIS.md      # Performance benchmarks on RTX 2050
-    ├── REPRODUCTION_GUIDE.md      # Zero-dependency reproduction runbook
-    └── PROVIDERS_AND_DASHBOARD.md # Multi-provider & Web UI guide
+crates/
+├── op-core/       # 🦀 Hardware Abstraction Layer (HAL): Direct sysfs I/O (<10µs),
+│                  #    ACPI EC dual fan control, 1–10 power dial scaling, display modes,
+│                  #    dGPU D3cold sleep gate, authentic Wh/W battery telemetry.
+├── op-gui/        # 🪟 Slint Liquid-Glass Desktop GUI: Wayland-native compositor dragging,
+│                  #    dedicated coalesced fan worker thread, preview bubble tracking,
+│                  #    3.0s atomic interaction guard, dual-status badges.
+├── op-tray/       # 📌 Native KDE StatusNotifierItem Tray Daemon (ksni): <2.2MB RAM,
+│                  #    dedicated power icon (preferences-system-power-symbolic),
+│                  #    dynamic Max Turbo fan glyph, wall-clock depletion projections.
+├── op-tui/        # 📟 Ratatui 60 FPS Terminal Cockpit: Real-time telemetry dashboard.
+├── op-cli/        # ⚡ Unified CLI Orchestrator: Installed to /usr/local/bin/op.
+├── op-tune/       # 🧠 Workstation Optimizer: Sysctl, ZRAM, THP, priority scheduling.
+└── op-engine/     # 🤖 LLM Container Orchestrator: Spark-X2.5 CUDA & Ollama fleet switcher.
 ```
 
 ---
 
-## 👑 Master CLI: `op`
+## ⚡ v2.2 Key Innovations & Architecture Highlights
 
-The unified control tool for system optimization, power tuning, thermals, and local LLM orchestration:
+### 1. Fan Slider Coalescing Worker Thread (`DGPL-LAW-FAN-002`)
+- **ACPI EC Serialization Invariant**: Reading HP WMI hwmon tachometers across the LPC/eSPI bus consumes $\approx 325\text{ms}$ per register. High-refresh GUI sliders generating 30–60 events/second previously flooded the kernel driver mutex (`hp-wmi.c`), causing 10–15 second UI freezes.
+- **Dedicated Background Worker**: Spawning detached threads on slider drags is completely eliminated. A single dedicated thread with an `Arc<Mutex<Option<FanCommand>>>` and `Condvar` coordinates all hardware requests.
+- **45ms Trailing-Edge Debouncing**: Rapid cursor movements update a single pending command slot in memory. The worker sleeps for 45ms before flushing to sysfs, reducing 50+ rapid drag events to exactly **1** hardware write (<50ms total latency).
+- **Atomic Interaction Guard**: An atomic timestamp (`LAST_USER_FAN_INTERACTION_MS` with a 3.0s grace window) and busy flag (`FAN_IS_APPLYING`) block the 1-second telemetry timer from overwriting in-flight user adjustments. The UI features a real-time amber glow badge (`⏳ Syncing EC...`) during active hardware writes.
 
-```bash
-# Apply Mac-smooth 60 FPS desktop tuning & zero-thrash ZRAM (8GB)
-op tune
+### 2. CPU Auto Power Policy Sync (`op power auto`)
+- **Two-Tier Policy Architecture**: Persists user intent in `/run/user/1000/op-power-policy` (`"auto"` vs `"manual"`).
+- **Dynamic Charger Coupling**: In Auto mode, hardware dials dynamically adjust based on AC power state:
+  - **On AC Adapter**: Level 10 (AC Max Unleashed, 4.55 GHz, EPP `performance`, 45W+ TGP).
+  - **On Battery**: Level 1 (Emergency Ultra-Eco, 1.50 GHz, EPP `power`, <3.0W).
+- **Dual "Live" Slint UI Logic**: The Slint interface clearly differentiates policy selection from physical state:
+  - Selected Auto Policy is highlighted in Emerald Green (`🔄 Auto Power (AC:10/Bat:1)`).
+  - Active physical register level is highlighted with an Amber Gold badge (`(Live)` on Level 10 when plugged in, or `(Live)` on Level 1 on battery).
 
-# Show real-time hardware thermals (CPU Tctl, iGPU, dGPU, NVMe, DDR5 RAM, Wi-Fi & TjMax headroom)
-op temp
+### 3. Dedicated Power Management Tray Applet
+- **Theme-Compliant Icon**: Replaced battery percentage glyphs with `preferences-system-power-symbolic` across standard FreeDesktop icon themes (WhiteSur-dark, Breeze, Papirus, Adwaita), eliminating visual duplication with KDE Plasma's native battery tray applet.
+- **Dynamic Fan State**: Seamlessly transitions to `sensors-fan-symbolic` whenever 100% Max Turbo cooling is active.
+- **Instant Menu Synchronization**: Implements `ksni::Tray::menu_about_to_show` dynamic hook, ensuring menu checkmarks and telemetry reflect live hardware state immediately upon right-click.
 
-# Show real-time CPU, GPU VRAM, RAM, ZRAM, Power Dial & container health
-op status
+### 4. Dynamic Wall-Clock Battery Depletion Projections
+- Integrates `chrono::Local` to compute and display exact wall-clock finish times:
+  - **Discharging**: `⏱ Empty at ~HH:MM PM` (e.g. `⏱ Empty at ~04:35 PM` based on $Wh_{now} / W_{discharge}$).
+  - **Charging**: `⚡ Full at ~HH:MM PM` (e.g. `⚡ Full at ~02:15 PM`).
+  - **Fully Charged**: Displays `Fully Charged` at 0.0 W draw.
+- Rendered in Slint GUI Card 1, Tray tooltip, and Tray menu header.
 
-# 1–10 Calibrated Power Scaling Dial
-op power 1..10       # Level 1 (Ultra-Eco <3W) to Level 10 (Max Unleashed 45W)
-op power ac          # Level 10: AC full-power profile (45W GPU, Max Boost)
-op power bat         # Level 6: Battery balanced profile (>80% Race-to-Sleep)
-op power super       # Level 5: Super Power Saving profile (30-80% / 5s burst)
-op power super+      # Level 3: Super+ Ultra Eco profile (<30% / <3.5W)
-op power auto        # Auto-tune by charger & battery capacity (auto-resets on reboot)
-op power reset       # Reset power profile to dynamic auto mode
-op power burst [sec] # Trigger temporary turbo boost (default: 5 seconds)
-op power status      # Show live power source, battery discharge wattage & CPU EPP
-
-# Dual Active Fan Control (HP Victus 15 Patched EC WMI Driver)
-op fan status        # Query live dual RPM, PWM values and ACPI platform profile
-op fan auto          # Restore dynamic BIOS thermal curve
-op fan silent        # Engage 0 RPM silent mode (low-power profile)
-op fan max           # Engage 100% Max Turbo Boost
-op fan <0..100>      # Set manual fan speed percentage (0–100%)
-
-# Start Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
-op start spark
-
-# Start Ollama Engine (Port 11434) + Hermes Dashboard (Port 9119)
-op start ollama
-
-# Stop all LLM containers & reclaim 100% GPU VRAM + host RAM for pure workstation use
-op stop
-
-# Interactive GPU mode switcher
-op switch
-
-# Open Hermes Web Dashboard in browser
-op web
-
-# Launch interactive Hermes terminal agent
-op cli
-
-# Run automated Spark benchmark suite
-op benchmark
-```
+### 5. Subsystem Policy Isolation & Test Teardown Hygiene (`DGPL-LAW-SYS-001`)
+- **Policy Decoupling**: Adjusting CPU power dials (e.g. Level 10 or Level 1) strictly checks `DisplayController::get_override_setting()`. If set to `auto`, it preserves the `Auto Sync` display policy (40Hz Bat / 60Hz AC) rather than clobbering it to a fixed 60Hz.
+- **State Decontamination Invariant**: Integration tests (`crates/op-core/tests/verify_edge_cases.rs`) include mandatory teardown cleanup hooks, restoring `set_power_policy("auto")` and `set_refresh_rate("auto")`. Eliminates build-time environment contamination ("only after redeploying" bug).
 
 ---
 
-## ⚡ Mac-Smooth Workstation Optimization (60 FPS & Zero Swap Thrash)
-
-For seamless multi-hour multitasking (Brave browser with 20+ tabs, IDE, terminal, Dolphin file manager, 4K video) alongside background LLM inference:
-
-- **ZRAM 8.0 GiB (`ram * 1.0`) with `zstd`**: In-RAM compression eliminates slow NVMe disk swap page faults (`kswapd0` disk thrashing). zswap disabled to prevent double-compression memory waste.
-- **Consolidated Sysctl** (14 kernel parameters tuned):
-  - `vm.swappiness = 15` — favors physical RAM for active GUI applications.
-  - `vm.vfs_cache_pressure = 50` — retains directory & file tree metadata in RAM.
-  - `vm.watermark_boost_factor = 0` — eliminates memory allocation micro-stutters.
-  - `vm.page-cluster = 0` & `vm.compaction_proactiveness = 0` — optimized for ZRAM compression.
-  - `kernel.split_lock_mitigate = 0` — eliminates 100μs+ CPU stalls from Chromium/Electron.
-  - `net.ipv4.tcp_fastopen = 3` — saves 1 RTT on HTTPS connections.
-- **Filesystem**: ext4 `noatime` mount — eliminates unnecessary inode writes, extends SSD lifespan.
-- **CPU & I/O Priority Scheduling**:
-  - Desktop interactive apps (`kwin_wayland`, `plasmashell`, `pipewire`, `brave`, `dolphin`) → `nice -n -5`, best-effort IO.
-  - Background LLMs and Docker containers → `nice -n 10`, idle IO.
-- **Input Immunity & Swap Exclusion**:
-  - `MemoryLow=256M` for `kwin_wayland` and `MemoryLow=128M` for `plasmashell` prevents kernel page eviction under load.
-  - `kernel.sched_wakeup_granularity_ns = 500000` (0.5ms preemption) for instant input responsiveness.
-  - USB HID autosuspend permanently disabled for zero mouse/keyboard wakeup lag.
-- **irqbalance**: Distributes hardware interrupts across all 12 threads (prevents CPU 0 bottleneck).
-- **systemd-oomd**: Userspace anti-freeze watchdog.
-- **Font Rendering**: Subpixel RGB + hintslight for Mac-quality crisp text.
-- **Browser/Electron**: VA-API hardware video decoding + native Wayland rendering.
-- **Audio**: Dynamic `snd_hda_intel.power_save` per power profile (AC=0, Battery=10) + WirePlumber suspend tuning.
-
-> 📖 **Full details**: [`docs/SYSTEM_OPTIMIZATION.md`](docs/SYSTEM_OPTIMIZATION.md)
-
----
-
-## 🔋 1–10 Calibrated Power Scaling Dial, Auto & Thermal Guard
+## ⚡ 1–10 Calibrated Power Scaling Dial Matrix
 
 ```
-                       1–10 POWER SCALING DIAL MATRIX & CALIBRATED POWER CURVES
+                        1–10 POWER SCALING DIAL MATRIX & CALIBRATED HARDWARE CURVES
  ┌───────┬──────────────────────┬─────────────┬───────────┬─────────────┬──────────────┬──────────────┬───────────────┐
- │ Level │ Name / Profile       │ Target Pwr  │ AMD EPP   │ CPU Boost   │ PCIe ASPM    │ dGPU TGP     │ Auto-Trigger  │
+ │ Level │ Name / Profile       │ Target Pwr  │ AMD EPP   │ CPU Boost   │ Display Hz   │ dGPU TGP     │ Primary Use   │
  ├───────┼──────────────────────┼─────────────┼───────────┼─────────────┼──────────────┼──────────────┼───────────────┤
- │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery ≤ 15% │
- │   2   │ Deep Battery Eco     │ ~ 3.5 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Manual Dial   │
- │   3   │ Super+ Eco (super+)  │ ~ 4.0 W     │ power     │ 0 (Off)     │ powersupersav│ 0W (D3cold)  │ Battery 16–30%│
- │   4   │ Adaptive Eco Short   │ ~ 4.5 W     │ bal_power │ 1 (3s burst)│ powersave    │ 0W (D3cold)  │ Manual Dial   │
- │   5   │ Super Eco (super)    │ ~ 5.5 W     │ bal_power │ 1 (5s burst)│ powersave    │ 0W (D3cold)  │ Battery 31–80%│
- │   6   │ Balanced Bat (bat)   │ ~ 7.0 W     │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 0W (D3cold)  │ Battery > 80% │
- │   7   │ Heavy Battery Pro    │ ~ 12.0 W    │ bal_perf  │ 1 (4.5GHz)  │ powersave    │ 30W TGP      │ Manual Dial   │
- │   8   │ AC Silent & Cool     │ ~ 20.0 W    │ bal_perf  │ 1 (4.5GHz)  │ default      │ 35W TGP      │ Manual Dial   │
- │   9   │ AC High Performance  │ ~ 35.0 W    │ perf      │ 1 (4.5GHz)  │ default      │ 40W TGP      │ Manual Dial   │
- │  10   │ AC Unleashed (ac)    │ ~ 45.0 W    │ perf      │ 1 (Max)     │ default      │ 45W Max TGP  │ AC Plugged In │
+ │   1   │ Emergency Ultra-Eco  │ < 3.0 W     │ power     │ 1.50 GHz    │ 40 Hz        │ 0W (D3cold)  │ Battery Auto  │
+ │   2   │ Deep Battery Eco     │ ~ 3.5 W     │ power     │ 1.80 GHz    │ 40 Hz        │ 0W (D3cold)  │ Manual Dial   │
+ │   3   │ Smooth Battery       │ ~ 4.0 W     │ power     │ 2.20 GHz    │ 40 Hz        │ 0W (D3cold)  │ Manual Dial   │
+ │   4   │ Balanced Light       │ ~ 4.5 W     │ bal_power │ 2.60 GHz    │ 40 Hz        │ 0W (D3cold)  │ Manual Dial   │
+ │   5   │ Eco Default          │ ~ 5.0 W     │ bal_power │ 3.00 GHz    │ Auto (40/60) │ 0W (D3cold)  │ Manual Dial   │
+ │   6   │ Performance Light    │ ~ 7.0 W     │ bal_perf  │ 3.30 GHz    │ 60 Hz        │ 0W (D3cold)  │ Manual Dial   │
+ │   7   │ Workstation Eco      │ ~ 12.0 W    │ bal_perf  │ 3.60 GHz    │ 60 Hz        │ 30W TGP      │ Heavy Battery │
+ │   8   │ Turbo High           │ ~ 25.0 W    │ bal_perf  │ 4.00 GHz    │ 60 Hz        │ 35W TGP      │ High Compute  │
+ │   9   │ Pro Compute          │ ~ 35.0 W    │ perf      │ 4.30 GHz    │ 60 Hz        │ 40W TGP      │ Extreme Tasks │
+ │  10   │ AC Max Unleashed     │ ~ 45.0 W+   │ perf      │ 4.55 GHz    │ 60 Hz        │ 45W Max TGP  │ AC Auto / Live│
  └───────┴──────────────────────┴─────────────┴───────────┴─────────────┴──────────────┴──────────────┴───────────────┘
 ```
 
-- **Reboot Auto-Reset (`/run/op-power-mode`)**: Manual power levels live in ephemeral tmpfs and automatically reset to intelligent `auto` on reboot.
-- **Thermal Guard (`op temp`)**: Live multi-sensor tracking for CPU package, iGPU, dGPU, NVMe SSD, DDR5 RAM, and Wi-Fi.
-- **Dynamic 5s Burst (`op power burst [sec]`)**: Temporary boost for compilation or instant app launches.
-- **Autonomous Sync**: `op-power-auto.timer` updates battery curves every 2 minutes without user intervention.
-
 ---
 
-## 🛡️ System Configuration Files
+## 🚀 Unified CLI Reference: `op`
 
-| File | Purpose |
-|---|---|
-| `~/.config/brave-flags.conf` | VA-API hardware accel + RAM optimization for Brave |
-| `~/.config/chrome-flags.conf` | VA-API hardware accel + RAM optimization for Google Chrome |
-| `~/.config/chromium-flags.conf` | VA-API hardware accel + RAM optimization for Chromium |
-| `~/.config/electron-flags.conf` | Native Wayland rendering + low-RAM flags for Electron apps |
-| `~/.config/environment.d/10-memory.conf` | System-wide GLIBC heap compaction (`ARENA_MAX=2`, instant RAM trim) |
-| `~/.mozilla/firefox/*/user.js` | Firefox in-RAM cache cap (64MB) + aggressive tab unloader |
-| `~/.config/systemd/user/plasma-kwin_wayland.service.d/override.conf` | KWin Wayland swap immunity (`MemoryLow=256M`) & real-time scheduling (`SCHED_RR`) |
-| `~/.config/systemd/user/plasma-plasmashell.service.d/override.conf` | Plasmashell memory protection (`MemoryLow=128M`) & priority scheduling |
-| `~/.config/kscreenlockerrc` | Lock screen bypass on resume (`LockOnResume=false`, `Autolock=false`) |
-| `~/.config/ksmserverrc` | Session restore storm elimination (`loginMode=emptySession`) |
-| `~/.local/share/applications/op-*.desktop` | Desktop app shortcuts for Turbo Sleep, Fast Hibernate & Telemetry |
-| `/usr/lib/systemd/system-sleep/mt7921e-fix` | Automated MediaTek MT7921 driver unload/reload on sleep/wake |
-| `/etc/systemd/system.conf.d/00-watchdog-timeout.conf` | Zero-hang 5s stop timeout (`DefaultTimeoutStopSec=5s`) & watchdog disable |
-| `/etc/systemd/sleep.conf.d/00-custom.conf` | Pure S4 direct-shutdown hibernation (`HibernateMode=shutdown`) |
-| `/etc/tmpfiles.d/00-hibernation.conf` | Uncapped image size (`/sys/power/image_size = 0`) & shutdown disk mode |
-| `/etc/sddm.conf.d/autologin.conf` | SDDM instantaneous auto-login (`User=vikas`, `Session=plasma.desktop`) |
-| `/etc/sddm.conf.d/10-wayland.conf` | SDDM X11 greeter config (Wayland greeter unstable with NVIDIA) |
-| `/etc/modprobe.d/mt7921.conf` | MediaTek MT7921 PCIe ASPM disable (`disable_aspm=Y`) |
-| `/etc/modprobe.d/nvidia-pm.conf` | NVIDIA VRAM allocation preservation (`NVreg_PreserveVideoMemoryAllocations=1`) |
-| `/etc/modprobe.d/blacklist-watchdog.conf` | Blacklist AMD SP5100 watchdog timer (`sp5100_tco,iTCO_wdt`) |
-| `/etc/udev/rules.d/50-usb-input-no-autosuspend.rules` | Zero-latency USB HID mouse/keyboard power autosuspend immunity |
-| `/etc/udev/rules.d/99-power-switch.rules` | Auto AC/Battery/Super power profile switching on charger events |
-| `/etc/systemd/system/op-power-auto.timer` | 2-minute periodic battery monitor (auto-triggers Super Eco Mode at $\le 30\%$) |
-| `/etc/modprobe.d/audio_no_powersave.conf` | HDA audio pop/click prevention |
-| `/etc/wireplumber/wireplumber.conf.d/51-disable-suspension.conf` | WirePlumber node suspend tuning |
+The unified Rust binary at `/usr/local/bin/op` provides instant, unprivileged hardware controls:
 
----
-
-## 🚀 Quickstart
-
+### Workstation GUI, Tray & TUI
 ```bash
-# 1. Launch interactive power & workstation menu
-op
-op menu
+op widget            # Toggle / display floating Slint Liquid-Glass Control Center
+op tray              # Launch native KDE StatusNotifierItem background tray applet
+op tui               # Launch Ratatui 60 FPS interactive terminal telemetry cockpit
+```
 
-# 2. Liquid-Glass GUI & Terminal TUI
-op widget      # Launch/toggle floating Liquid-Glass Power Control Center & Tray Icon
-op tui         # Launch interactive curses Terminal Power Dashboard
+### Power Dial & Battery Control
+```bash
+op power 1..10       # Instant precision dial scaling (Level 1 <3W to Level 10 45W+)
+op power auto        # Engage intelligent charger sync (Level 10 on AC / Level 1 on Bat)
+op power ac          # Direct alias for Level 10 (AC Max Unleashed 4.55 GHz)
+op power bat         # Direct alias for Level 1 (Ultra-Eco 1.50 GHz)
+op power status      # Query live power policy, discharge wattage, and battery health
+```
 
-# 3. Fast Sleep & Hibernation
-op sleep       # Mac-style instant sleep (<0.5s wake via lid/key, ~0.1W)
-op hibernate   # Windows-style 0W zero-drain NVMe swap hibernation (~2.5s resume)
-op hybrid      # Hybrid sleep (RAM instant wake + NVMe swap safety backup)
-op boot-stats  # View bootloader, kernel, initrd & userspace startup timings
+### Dual Active Fan Control
+```bash
+op fan status        # Display live dual RPM, PWM registers, and wattage draw
+op fan auto          # Restore dynamic BIOS EC thermal curve
+op fan silent        # Force 0 RPM silent mode (low-power profile)
+op fan max           # Force 100% Max Turbo Boost cooling
+op fan 35            # Set quiet 35% manual PWM curve (~0.6W fan power)
+op fan 70            # Set high 70% manual PWM curve (~2.8W fan power)
+op fan <0..100>      # Set arbitrary PWM speed percentage
+```
 
-# 4. Precision Power Dial & Hardware Knobs
-op power 1..10 # 1=Ultra-Eco <3W → 10=Max Unleashed 45W
-op power auto  # Adaptive battery curve (16-30%=Level 3, 31-80%=Level 5, >80%=Level 6)
-op refresh     # Display refresh rate: auto, 60, or 40
-op wifi        # Wi-Fi 802.11 power saving: auto, on, off
-op wifi-radio  # Hardware Wi-Fi RF radio: on, off
-op bt          # Bluetooth radio: on, off, toggle
-op gpu clean   # Terminate GPU compute apps to engage 0.0W D3cold sleep
-op temp        # Live CPU, GPU, NVMe, DDR5 & Wi-Fi thermals
+### Display Refresh Rate & GPU Gate
+```bash
+op refresh auto      # Dynamic refresh rate sync (40 Hz on Battery / 60 Hz on AC)
+op refresh 60        # Lock display panel to 60 Hz
+op refresh 40        # Lock display panel to 40 Hz (saves ~0.8W)
+op gpu clean         # Terminate GPU compute applications to enforce 0.0W D3cold sleep
+```
 
-# 5. Local LLM Engines & Agents
-op start spark # Launch Spark-X2.5-4B CUDA engine (Port 8085) + Hermes Dashboard (Port 9119)
-op web         # Open Hermes Web UI in browser
-op cli         # Launch terminal agent CLI
-op stop        # Stop all containers & reclaim 100% VRAM + RAM
+### Telemetry & Thermals
+```bash
+op telemetry         # Human-readable summary of CPU, thermals, fans, battery & GPU
+op telemetry --json  # Machine-readable JSON telemetry stream for scripts and widgets
+op temp              # Live sensors: CPU package, iGPU, dGPU, NVMe SSD, DDR5 & Wi-Fi
+op status            # Quick status overview
+```
+
+### System Tuning & Local LLMs
+```bash
+op tune              # Apply Mac-smooth 60 FPS desktop sysctl, ZRAM & priority rules
+op start spark       # Launch Spark-X2.5-4B CUDA engine (Port 8085) + Hermes (Port 9119)
+op start ollama      # Launch Ollama GPU Fleet (Port 11434)
+op stop              # Stop all LLM containers and reclaim 100% VRAM + RAM
 ```
 
 ---
 
-## 📚 Documentation
+## 🛠️ Systemd User Service Integration
 
-| Document | Description |
-|---|---|
-| [`docs/POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md`](docs/POWER_MANAGEMENT_AND_BATTERY_ARCHITECTURE.md) | 🔋 Comprehensive battery optimization, 1–10 dial, refresh rate, and GPU D3cold architecture |
-| [`docs/SYSTEM_OPTIMIZATION.md`](docs/SYSTEM_OPTIMIZATION.md) | 🧠 Comprehensive workstation tuning reference with research-validated rationale |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Hardware topology & memory layout |
-| [`docs/VRAM_MANAGEMENT_POSTMORTEM.md`](docs/VRAM_MANAGEMENT_POSTMORTEM.md) | 4GB VRAM allocation analysis & post-mortem |
-| [`docs/BENCHMARK_ANALYSIS.md`](docs/BENCHMARK_ANALYSIS.md) | Performance benchmarks on RTX 2050 |
-| [`docs/REPRODUCTION_GUIDE.md`](docs/REPRODUCTION_GUIDE.md) | Zero-dependency reproduction runbook |
-| [`docs/PROVIDERS_AND_DASHBOARD.md`](docs/PROVIDERS_AND_DASHBOARD.md) | Multi-provider & Web UI guide |
+The persistent background widget and system tray daemon operate seamlessly as an unprivileged user service:
+
+- **Service File**: `~/.config/systemd/user/op-power-widget.service`
+- **Binary Executable**: `/usr/local/bin/op-rust` (or `/usr/local/bin/op widget`)
+- **Management Commands**:
+  ```bash
+  systemctl --user status op-power-widget.service
+  systemctl --user restart op-power-widget.service
+  journalctl --user -u op-power-widget.service -f
+  ```
+
+---
+
+## 🧪 Empirical Multi-Vector Edge-Case Verification
+
+The codebase includes an exhaustive 5-dimension test harness validating hardware invariants:
+
+```bash
+cd /save_data/projects/op_llm_run/crates/op-core
+cargo test --test verify_edge_cases
+```
+
+- **Vector 1: Negative & Boundary Tests**: Out-of-bounds power dials, invalid fan PWM limits, malformed refresh rates.
+- **Vector 2: Idempotency Invariant**: $f(f(x)) \equiv f(x)$ verified across all hardware controllers.
+- **Vector 3: Rapid Command Coalescing**: Stress-testing rapid fan slider events without ACPI driver mutex starvation.
+- **Vector 4: JSON Telemetry & Schema Integrity**: Verifying valid UTF-8, complete schema fields, and accurate calculations.
+- **Vector 5: Test Teardown Hygiene**: Validating that runtime state files are sanitized after test execution.
+
+---
+
+## 🤝 Upstream Kernel Driver Patch
+
+This repository contains the out-of-tree kernel driver patch fixing fan control on the 2024 HP Victus 15 (`8C30` board whitelist):
+- Patch: [`drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch`](drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch)
+- Submission Guide: [`docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md`](docs/UPSTREAM_KERNEL_CONTRIBUTION_GUIDE.md)
+
+---
+*© 2026 Durbhasi Gurukulam Private Limited (DGPL). All rights reserved.*

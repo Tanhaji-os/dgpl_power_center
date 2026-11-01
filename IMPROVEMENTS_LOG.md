@@ -1,6 +1,38 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-01] Workstation Control Center v2.2: Fan Coalescing, CPU Auto Power, Wall-Clock Depletion, Power Tray Icon & Display Policy Isolation
+
+### 1. Problem & Operational Bottlenecks
+1. **Fan Slider ACPI EC Contention & UI Snapback**: Continuous drag events from Slint's `Slider.changed` spawned dozens of parallel worker threads. The kernel driver's LPC/eSPI serialization mutex (`guard(mutex)(&priv->lock)`) caused 10–15s delays, and the 1s telemetry timer snapped the slider back to outdated values.
+2. **Display Refresh Rate Auto-to-60 Leakage ("only after redeploying")**: Integration tests (`verify_edge_cases.rs`) set `DisplayController::set_refresh_rate("60")` and `PowerController::set_dial(10)` during `cargo test`, writing `"60"` into `/run/user/1000/op-refresh-override` without teardown. Moreover, `apply_dial_hardware` was unconditionally clobbering the user's `Auto Sync` display setting on CPU dial changes.
+3. **Lack of Dynamic CPU Auto Power Sync**: Users needed an automatic power profile matching AC power (Level 10 AC Max Unleashed on AC, Level 1 Ultra-Eco on Battery) with clear UI reflection.
+4. **Duplicate Battery Tray Icons & Missing Exhaustion Clock**: System tray used battery icons that conflicted with KDE Plasma's native battery applet, and battery status only showed duration rather than wall-clock finish times.
+
+### 2. Solutions & Architecture Delivered
+1. **Fan Event Coalescing Worker Thread (`crates/op-core/src/fan.rs`, `crates/op-gui/src/lib.rs`)**:
+   - Replaced detached thread spawning with a single dedicated background worker using `Arc<Mutex<Option<FanCommand>>>` and `Condvar`.
+   - 45ms trailing-edge debouncing coalesces rapid drag events into exactly 1 hardware write (<50ms latency).
+   - Atomic interaction guard (`LAST_USER_FAN_INTERACTION_MS` with 3.0s grace window and `FAN_IS_APPLYING`) blocks the 1-second telemetry timer from reverting user manual selections.
+   - Added amber glow `⏳ Syncing EC...` badge in UI during active hardware writes.
+2. **CPU Auto Power Policy Sync (`crates/op-core/src/power.rs`, `op-gui`, `op-tray`)**:
+   - Two-tier policy: `/run/user/1000/op-power-policy` set to `"auto"` vs `"manual"`.
+   - In `"auto"`, tracks AC status: Level 10 (AC Max Unleashed, 4.55 GHz, 45W+) on AC; Level 1 (Ultra-Eco, 1.50 GHz, <3.0W) on Battery.
+   - GUI displays `🔄 Auto Power (AC:10/Bat:1)` preset with Emerald Green active state and Amber Gold `(Live)` hardware state badges.
+3. **Dedicated Power Management Tray Icon (`crates/op-tray/src/tray.rs`)**:
+   - Replaced battery icons with `preferences-system-power-symbolic` across WhiteSur-dark / Breeze / FreeDesktop themes, with `sensors-fan-symbolic` prioritised on Max Turbo fans.
+4. **Wall-Clock Battery Exhaustion Projections**:
+   - Integrated `chrono::Local` in `PowerStatus::est_end_clock_str()`:
+     - Discharging: `Empty at ~HH:MM PM` (e.g. `⏱ Empty at ~04:35 PM`).
+     - Charging: `Full at ~HH:MM PM` (e.g. `⚡ Full at ~02:15 PM`).
+     - Full: `Fully Charged` (0.0 W draw).
+   - Prominently rendered in GUI Card 1, Tray tooltip, and Tray menu header.
+5. **Display Refresh Rate Auto-Policy Isolation & Test Teardown (`crates/op-core/src/power.rs`, `tests/verify_edge_cases.rs`)**:
+   - Guarded `apply_dial_hardware`: if display override is `"auto"`, preserves `Auto Sync` policy instead of forcing 60Hz.
+   - Added teardown cleanup hooks in `tests/verify_edge_cases.rs` restoring `set_refresh_rate("auto")` and `set_power_policy("auto")`, ensuring zero environment leakage during `cargo test`.
+
+---
+
 ## [2026-10-30] Liquid-Glass Power Control Center & Linux Battery Life Maximizer
 
 ### 1. Context & Motivation
