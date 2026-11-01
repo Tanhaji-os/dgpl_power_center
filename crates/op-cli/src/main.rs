@@ -43,10 +43,13 @@ enum Commands {
         action: Option<String>,
     },
 
-    /// Discrete GPU power gating & D3cold sleep enforcer
+    /// Discrete GPU power gating, D3cold sleep enforcer & on-demand offload
     Gpu {
-        /// Action: 'status', 'sleep', or 'allow'
+        /// Action: 'status', 'sleep'/'offload', 'on'/'d0', 'run'
         action: Option<String>,
+        /// Arguments when using 'op gpu run <command>'
+        #[clap(trailing_var_arg = true)]
+        args: Vec<String>,
     },
 
     /// Hardware Privacy & Peripheral Sensor Shield (Mic, Camera, Geolocation, Bluetooth)
@@ -119,7 +122,7 @@ fn main() {
         Some(Commands::Fan { action, value }) => handle_fan(action, value, cli.json),
         Some(Commands::Power { action, level }) => handle_power(action, level, cli.json),
         Some(Commands::Display { action }) => handle_display(action, cli.json),
-        Some(Commands::Gpu { action }) => handle_gpu(action, cli.json),
+        Some(Commands::Gpu { action, args }) => handle_gpu(action, args, cli.json),
         Some(Commands::Shield { target, action }) => handle_shield(target, action, cli.json),
         Some(Commands::Pcie { target, mode, extra }) => handle_pcie(target, mode, extra, cli.json),
         Some(Commands::Temp) => handle_temp(cli.json),
@@ -412,7 +415,7 @@ fn handle_display(action: Option<String>, json: bool) {
     }
 }
 
-fn handle_gpu(action: Option<String>, json: bool) {
+fn handle_gpu(action: Option<String>, args: Vec<String>, json: bool) {
     let act = action.unwrap_or_else(|| "status".to_string()).to_lowercase();
 
     match act.as_str() {
@@ -437,18 +440,47 @@ fn handle_gpu(action: Option<String>, json: bool) {
                 }
             }
         }
-        "sleep" | "clean" => {
+        "sleep" | "clean" | "offload" | "0w" | "off" => {
             if let Err(e) = GpuController::clean_sleep() {
                 eprintln!("Error putting GPU to sleep: {}", e);
                 std::process::exit(1);
             }
-            println!("🎮 Cleaned GPU processes; verifying sleep state...");
+            let _ = PcieController::set_gpu_policy("disabled");
+            println!("🎮 Cleaned GPU processes & enforced 0.0W D3cold sleep...");
             std::thread::sleep(std::time::Duration::from_millis(500));
             let st = GpuController::get_status();
             println!("   Current state: {} (D3cold: {})", st.runtime_status, st.is_d3cold);
         }
+        "on" | "active" | "d0" => {
+            if let Err(e) = PcieController::set_gpu_policy("full_power") {
+                eprintln!("Error waking GPU: {}", e);
+                std::process::exit(1);
+            }
+            println!("⚡ Woke discrete NVIDIA RTX 2050 Mobile to D0 active mode.");
+        }
+        "run" => {
+            if args.is_empty() {
+                eprintln!("Usage: op gpu run <command> [args...]");
+                std::process::exit(1);
+            }
+            let cmd = &args[0];
+            let cmd_args = &args[1..];
+            let mut child = std::process::Command::new(cmd)
+                .args(cmd_args)
+                .env("__NV_PRIME_RENDER_OFFLOAD", "1")
+                .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+                .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
+                .spawn()
+                .unwrap_or_else(|e| {
+                    eprintln!("Failed to launch command '{}': {}", cmd, e);
+                    std::process::exit(1);
+                });
+            let _ = child.wait();
+            // Automatically clean sleep and enforce 0.0W after program finishes!
+            let _ = GpuController::clean_sleep();
+        }
         other => {
-            eprintln!("Unknown gpu action '{}'. Valid: status, sleep", other);
+            eprintln!("Unknown gpu action '{}'. Valid: status, sleep/offload, on/d0, run <cmd>", other);
             std::process::exit(1);
         }
     }
