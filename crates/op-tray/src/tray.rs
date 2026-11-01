@@ -25,6 +25,7 @@ pub struct OpTray {
     pub energy_summary_str: String,
     pub cpu_temp_c: f32,
     pub display_hz: String,
+    pub display_override: String,
     pub fan_mode: String,
     pub cpu_rpm: u32,
     pub gpu_rpm: u32,
@@ -46,6 +47,7 @@ impl OpTray {
             energy_summary_str: "0.0 / 0.0 Wh".to_string(),
             cpu_temp_c: 45.0,
             display_hz: "60".to_string(),
+            display_override: "auto".to_string(),
             fan_mode: "Auto (BIOS Curve)".to_string(),
             cpu_rpm: 0,
             gpu_rpm: 0,
@@ -92,15 +94,17 @@ impl OpTray {
         let fan_is_turbo = fan_mode.contains("Max") || fan_mode.contains("Turbo");
         let is_d3 = telem.gpu.is_d3cold;
 
+        let override_setting = DisplayController::get_override_setting();
+
         let changed = self.ac_online != pwr.ac_online
             || self.battery_percent != pwr.battery_percent
             || self.dial_level != pwr.level
             || self.display_hz != telem.display_hz
+            || self.display_override != override_setting
             || self.fan_is_turbo != fan_is_turbo
             || self.is_d3cold != is_d3;
 
         // Auto-sync display refresh rate when AC transitions and override is "auto"
-        let override_setting = DisplayController::get_override_setting();
         if override_setting == "auto" && self.ac_online != pwr.ac_online {
             let _ = DisplayController::set_refresh_rate("auto");
         }
@@ -118,6 +122,7 @@ impl OpTray {
         self.energy_summary_str = pwr.energy_summary_str();
         self.cpu_temp_c = telem.cpu_temp_c;
         self.display_hz = telem.display_hz;
+        self.display_override = override_setting;
         self.fan_mode = fan_mode;
         self.cpu_rpm = cpu_rpm;
         self.gpu_rpm = gpu_rpm;
@@ -390,10 +395,31 @@ impl Tray for OpTray {
         );
 
         // 4. Display Refresh Rate Submenu
+        let is_auto = self.display_override == "auto";
+        let is_manual_40 = self.display_override == "40";
+        let is_manual_60 = self.display_override == "60";
+
+        let auto_label = format!(
+            "🔄 Auto Sync Mode (Currently: {} Hz on {})",
+            self.display_hz,
+            if self.ac_online { "AC" } else { "Battery" }
+        );
+
         let display_items = vec![
             CheckmarkItem {
-                label: "🔋 40 Hz (Battery Saver Mode)".to_string(),
-                checked: self.display_hz == "40",
+                label: auto_label,
+                checked: is_auto,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = DisplayController::set_refresh_rate("auto");
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            CheckmarkItem {
+                label: "🔋 40 Hz (Manual Lock - Battery Saver)".to_string(),
+                checked: is_manual_40,
                 activate: Box::new(|this: &mut Self| {
                     let _ = DisplayController::set_refresh_rate("40");
                     this.update_power_state();
@@ -402,19 +428,10 @@ impl Tray for OpTray {
             }
             .into(),
             CheckmarkItem {
-                label: "⚡ 60 Hz (Smooth 60 FPS Desktop Mode)".to_string(),
-                checked: self.display_hz == "60",
+                label: "⚡ 60 Hz (Manual Lock - Smooth Desktop)".to_string(),
+                checked: is_manual_60,
                 activate: Box::new(|this: &mut Self| {
                     let _ = DisplayController::set_refresh_rate("60");
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: "🔄 Auto Mode (40Hz on Battery / 60Hz on AC)".to_string(),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = DisplayController::set_refresh_rate("auto");
                     this.update_power_state();
                 }),
                 ..Default::default()
@@ -424,7 +441,11 @@ impl Tray for OpTray {
 
         items.push(
             SubMenu {
-                label: format!("🖥️  Display Refresh Rate ({} Hz)", self.display_hz),
+                label: format!(
+                    "🖥️  Display Refresh Rate ({} Hz · {})",
+                    self.display_hz,
+                    if is_auto { "Auto" } else { "Manual" }
+                ),
                 submenu: display_items,
                 ..Default::default()
             }

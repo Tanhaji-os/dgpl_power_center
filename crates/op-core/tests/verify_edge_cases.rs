@@ -89,6 +89,13 @@ fn test_dimension_4_persistence_sync() {
 
     let detected = PowerController::detect_current_dial_level();
     assert_eq!(detected, Some(6));
+
+    // Test Level 10 (AC Max Unleashed) does not get clamped/stuck at Level 6
+    let _ = PowerController::set_dial(10);
+    let user_mode_10 = fs::read_to_string("/run/user/1000/op-power-mode").expect("Must read user mode file");
+    assert_eq!(user_mode_10.trim(), "10");
+    let detected_10 = PowerController::detect_current_dial_level();
+    assert_eq!(detected_10, Some(10), "Level 10 must persist and not be stuck at 6");
 }
 
 #[test]

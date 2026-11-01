@@ -40,12 +40,19 @@ component ActionButton inherits Rectangle {
     in property <color> btn_color: #1e2336;
     in property <color> text_color: #ffffff;
     in property <bool> is_active: false;
+    in property <color> active_color: #00e5ff;
+    in property <bool> is_current_hw: false;
+    in property <color> current_hw_color: #ffab00;
     callback clicked();
 
-    background: root.is_active ? #00e5ff22 : (touch.has-hover ? #2a314d : root.btn_color);
+    background: root.is_active ? root.active_color.transparentize(85%) :
+                (root.is_current_hw ? root.current_hw_color.transparentize(85%) :
+                (touch.has-hover ? #2a314d : root.btn_color));
     border-radius: 8px;
     border-width: 1px;
-    border-color: root.is_active ? #00e5ff : (touch.has-hover ? #3d476e : #2b3350);
+    border-color: root.is_active ? root.active_color :
+                 (root.is_current_hw ? root.current_hw_color :
+                 (touch.has-hover ? #3d476e : #2b3350));
     height: 36px;
     animate background { duration: 120ms; }
     animate border-color { duration: 120ms; }
@@ -57,8 +64,10 @@ component ActionButton inherits Rectangle {
     Text {
         text: root.text;
         font-size: 11px;
-        font-weight: 600;
-        color: root.is_active ? #00e5ff : root.text_color;
+        font-weight: (root.is_active || root.is_current_hw) ? 700 : 600;
+        color: root.is_active ? root.active_color :
+               (root.is_current_hw ? root.current_hw_color :
+               (touch.has-hover ? #ffffff : root.text_color));
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -89,7 +98,8 @@ export component AppWindow inherits Window {
 
     in-out property <string> gpu_status_str: "D3cold (0.0W Sleep)";
     in-out property <color> gpu_color: #00e676;
-    in-out property <string> display_hz_str: "40 Hz";
+    in-out property <string> display_hz_str: "60";
+    in-out property <string> display_mode_str: "auto";
 
     in-out property <int> dial_level: 1;
     in-out property <string> dial_name_str: "Ultra-Eco";
@@ -306,9 +316,9 @@ export component AppWindow inherits Window {
                         color: root.gpu_color;
                     }
                     Text {
-                        text: "Panel Refresh: " + root.display_hz_str + (root.display_hz_str == "40" ? " (Eco Saver)" : " (60 FPS)");
+                        text: "Panel Refresh: " + root.display_hz_str + " Hz" + (root.display_mode_str == "auto" ? " (Auto Policy · " + (root.power_source_text == "⚡ AC Connected" ? "60Hz" : "40Hz") + ")" : " (Manual Fixed)");
                         font-size: 11px;
-                        color: #00e5ff;
+                        color: root.display_mode_str == "auto" ? #00e676 : #00e5ff;
                         font-weight: 600;
                     }
                 }
@@ -399,14 +409,20 @@ export component AppWindow inherits Window {
                     }
                     ActionButton {
                         text: "🔄 Dynamic Auto";
+                        is_active: root.fan_mode_str == "Auto (BIOS Curve)" || root.fan_mode_str == "Dynamic Auto" || root.fan_mode_str == "Auto";
+                        active_color: #00e676;
                         clicked => { root.set_fan_mode("auto"); }
                     }
                     ActionButton {
                         text: "🤫 Silent (0 RPM)";
+                        is_active: root.fan_mode_str == "Silent (0 RPM)" || root.fan_mode_str == "Silent";
+                        active_color: #00e5ff;
                         clicked => { root.set_fan_mode("silent"); }
                     }
                     ActionButton {
                         text: "🌪️ Max Turbo";
+                        is_active: root.fan_mode_str == "Max Turbo (100%)" || root.fan_mode_str == "Max Turbo" || root.fan_mode_str == "Max";
+                        active_color: #ff5252;
                         clicked => { root.set_fan_mode("max"); }
                     }
                 }
@@ -423,17 +439,25 @@ export component AppWindow inherits Window {
                         width: 50px;
                     }
                     ActionButton {
-                        text: "🔋 40 Hz Mode";
-                        is_active: root.display_hz_str == "40";
+                        text: (root.display_mode_str == "auto" && root.display_hz_str == "40") ? "🔋 40 Hz (Live)" : "🔋 40 Hz Mode";
+                        is_active: root.display_mode_str == "40";
+                        active_color: #00e5ff;
+                        is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "40";
+                        current_hw_color: #ffab00;
                         clicked => { root.set_display_hz("40"); }
                     }
                     ActionButton {
-                        text: "⚡ 60 Hz Mode";
-                        is_active: root.display_hz_str == "60";
+                        text: (root.display_mode_str == "auto" && root.display_hz_str == "60") ? "⚡ 60 Hz (Live)" : "⚡ 60 Hz Mode";
+                        is_active: root.display_mode_str == "60";
+                        active_color: #00e5ff;
+                        is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "60";
+                        current_hw_color: #ffab00;
                         clicked => { root.set_display_hz("60"); }
                     }
                     ActionButton {
-                        text: "🔄 Auto Sync";
+                        text: root.display_mode_str == "auto" ? "🔄 Auto (Selected)" : "🔄 Auto Sync";
+                        is_active: root.display_mode_str == "auto";
+                        active_color: #00e676;
                         clicked => { root.set_display_hz("auto"); }
                     }
                 }

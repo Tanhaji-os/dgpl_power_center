@@ -62,6 +62,8 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             app.set_gpu_color(gpu_color);
 
             // Display
+            let override_setting = DisplayController::get_override_setting();
+            app.set_display_mode_str(override_setting.into());
             app.set_display_hz_str(telem.display_hz.into());
 
             // Power Dial
@@ -117,6 +119,8 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         app.set_cpu_freq_str(format!("{} MHz", pwr.current_freq_mhz).into());
                         app.set_cpu_epp_str(pwr.current_epp.clone().into());
+                        let override_setting = DisplayController::get_override_setting();
+                        app.set_display_mode_str(override_setting.into());
                         app.set_display_hz_str(telem.display_hz.into());
                     }
                 });
@@ -157,17 +161,32 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
         app.on_set_display_hz(move |hz| {
             let h = hz.to_string();
             if let Some(app) = app_weak.upgrade() {
-                app.set_display_hz_str(h.clone().into());
-                app.set_banner_text(format!("🖥️ Switching display to {} Hz...", h).into());
+                app.set_display_mode_str(h.clone().into());
+                if h == "40" || h == "60" {
+                    app.set_display_hz_str(h.clone().into());
+                }
+                let banner = if h == "auto" {
+                    "🖥️ Switching display to Auto Sync (60Hz on AC / 40Hz on Battery)..."
+                } else {
+                    "🖥️ Switching display refresh rate..."
+                };
+                app.set_banner_text(banner.into());
             }
             let app_weak_async = app_weak.clone();
             std::thread::spawn(move || {
                 let _ = DisplayController::set_refresh_rate(&h);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(app) = app_weak_async.upgrade() {
+                        let override_setting = DisplayController::get_override_setting();
                         let telem = TelemetryCollector::collect();
-                        app.set_display_hz_str(telem.display_hz.into());
-                        app.set_banner_text(format!("🖥️ Display refresh rate switched to {} Hz", h).into());
+                        app.set_display_mode_str(override_setting.clone().into());
+                        app.set_display_hz_str(telem.display_hz.clone().into());
+                        let banner = if override_setting == "auto" {
+                            format!("🖥️ Display in Auto Sync: {} Hz active", telem.display_hz)
+                        } else {
+                            format!("🖥️ Display locked to {} Hz", telem.display_hz)
+                        };
+                        app.set_banner_text(banner.into());
                     }
                 });
             });

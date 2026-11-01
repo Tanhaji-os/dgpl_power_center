@@ -193,41 +193,51 @@ impl PowerController {
             .unwrap_or(0)
     }
 
-    /// Determine power dial level from current frequency cap and EPP
+    /// Determine power dial level from authoritative persisted state with hardware fallback
     pub fn detect_current_dial_level() -> Option<u8> {
+        // 1. Authoritative check: read persisted user commanded level
+        let persisted_level = [
+            "/run/user/1000/op-power-mode",
+            "/tmp/op-power-mode",
+            "/run/op-power-mode",
+        ]
+        .iter()
+        .find_map(|p| {
+            fs::read_to_string(p)
+                .ok()
+                .and_then(|s| s.trim().parse::<u8>().ok())
+                .filter(|&l| (1..=10).contains(&l))
+        });
+
+        if let Some(lvl) = persisted_level {
+            return Some(lvl);
+        }
+
+        // 2. Hardware fallback when no persisted state exists (e.g. cold boot)
         let max_khz = fs::read_to_string("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq")
             .ok()?
             .trim()
             .parse::<u32>()
             .ok()?;
+        let cur_epp = Self::get_current_epp();
 
-        if max_khz >= 4500000 {
-            return Some(10);
+        if max_khz >= 3300000 {
+            if cur_epp == "performance" {
+                return Some(10);
+            } else if cur_epp == "balance_performance" {
+                return Some(7);
+            } else {
+                return Some(6);
+            }
         }
 
-        for cfg in DIAL_CONFIGS.iter() {
+        for cfg in DIAL_CONFIGS.iter().take(5) {
             if (cfg.freq_khz as i64 - max_khz as i64).abs() < 80000 {
                 return Some(cfg.level);
             }
         }
 
-        // Fallback: check persisted mode file
-        if let Ok(val) = fs::read_to_string("/run/user/1000/op-power-mode") {
-            if let Ok(l) = val.trim().parse::<u8>() {
-                if (1..=10).contains(&l) {
-                    return Some(l);
-                }
-            }
-        }
-        if let Ok(val) = fs::read_to_string("/tmp/op-power-mode") {
-            if let Ok(l) = val.trim().parse::<u8>() {
-                if (1..=10).contains(&l) {
-                    return Some(l);
-                }
-            }
-        }
-
-        None
+        Some(5)
     }
 
     /// Read full power status
