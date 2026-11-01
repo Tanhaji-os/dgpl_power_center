@@ -9,6 +9,36 @@ use slint::Color;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
+fn dial_freq_str(lvl: u8) -> &'static str {
+    match lvl {
+        1 => "1.50 GHz",
+        2 => "1.80 GHz",
+        3 => "2.20 GHz",
+        4 => "2.60 GHz",
+        5 => "3.00 GHz",
+        6 => "3.30 GHz",
+        7 => "3.60 GHz",
+        8 => "4.00 GHz",
+        9 => "4.30 GHz",
+        10 => "4.55 GHz",
+        _ => "3.00 GHz",
+    }
+}
+
+fn fan_pct_meta(pct: u8) -> (&'static str, &'static str, Color) {
+    if pct == 0 {
+        ("0 RPM (Off)", "0.0 W", Color::from_argb_u8(255, 0, 229, 255))
+    } else if pct <= 35 {
+        ("~2,400 RPM", "~0.6 W", Color::from_argb_u8(255, 0, 230, 118))
+    } else if pct <= 70 {
+        ("~4,200 RPM", "~2.8 W", Color::from_argb_u8(255, 255, 171, 0))
+    } else if pct < 95 {
+        ("~4,900 RPM", "~3.8 W", Color::from_argb_u8(255, 255, 145, 0))
+    } else {
+        ("~5,600 RPM Turbo", "~5.0 W", Color::from_argb_u8(255, 255, 82, 82))
+    }
+}
+
 pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
     let app = AppWindow::new()?;
 
@@ -42,13 +72,35 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             app.set_cpu_epp_str(pwr.current_epp.clone().into());
 
             // Fans
-            let (cpu_rpm, gpu_rpm, fan_mode) = if let Some(ref f) = telem.fan {
-                (f.cpu_rpm, f.gpu_rpm, f.mode.as_str())
+            let (cpu_rpm, gpu_rpm, fan_mode, pwm1, pwm1_enable, fan_watts) = if let Some(ref f) = telem.fan {
+                (f.cpu_rpm, f.gpu_rpm, f.mode.as_str(), f.pwm1, f.pwm1_enable, f.est_power_watts)
             } else {
-                (0, 0, "Unknown")
+                (0, 0, "Unknown", 0, 2, 0.0)
             };
             app.set_fan_mode_str(fan_mode.into());
             app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", cpu_rpm, gpu_rpm).into());
+            app.set_fan_watts_str(format!("{:.1} W", fan_watts).into());
+
+            if pwm1_enable == 2 {
+                app.set_fan_is_auto(true);
+                app.set_fan_slider_est_rpm_str(format!("Dynamic (~{} RPM)", cpu_rpm).into());
+                app.set_fan_slider_est_watts_str(format!("{:.1} W", fan_watts).into());
+                app.set_fan_slider_color(Color::from_argb_u8(255, 0, 230, 118));
+            } else if pwm1_enable == 0 {
+                app.set_fan_is_auto(false);
+                app.set_fan_slider_pct(100);
+                app.set_fan_slider_est_rpm_str("~5,600 RPM Turbo".into());
+                app.set_fan_slider_est_watts_str("~5.0 W".into());
+                app.set_fan_slider_color(Color::from_argb_u8(255, 255, 82, 82));
+            } else {
+                app.set_fan_is_auto(false);
+                let pct = (pwm1 as f32 / 255.0 * 100.0).round() as i32;
+                app.set_fan_slider_pct(pct);
+                let (rpm_str, w_str, col) = fan_pct_meta(pct as u8);
+                app.set_fan_slider_est_rpm_str(rpm_str.into());
+                app.set_fan_slider_est_watts_str(w_str.into());
+                app.set_fan_slider_color(col);
+            }
 
             // GPU
             let is_d3 = telem.gpu.is_d3cold;
@@ -70,6 +122,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             let lvl = pwr.level.unwrap_or(5);
             app.set_dial_level(lvl as i32);
             app.set_dial_name_str(pwr.level_name.clone().into());
+            app.set_dial_freq_str(dial_freq_str(lvl).into());
             if (1..=10).contains(&lvl) {
                 app.set_dial_watts_str(DIAL_CONFIGS[(lvl - 1) as usize].est_watts.into());
             }
@@ -99,7 +152,11 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_dial_level(l as i32);
                 let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
                 app.set_dial_name_str(name.into());
-                app.set_banner_text(format!("⚡ Applying Power Dial Level {}: {}...", l, name).into());
+                app.set_dial_freq_str(dial_freq_str(l).into());
+                if (1..=10).contains(&l) {
+                    app.set_dial_watts_str(DIAL_CONFIGS[(l - 1) as usize].est_watts.into());
+                }
+                app.set_banner_text(format!("⚡ Applying Power Dial Level {}: {} ({})...", l, name, dial_freq_str(l)).into());
             }
             let app_weak_async = app_weak.clone();
             let pending_async = pending_dial.clone();
@@ -109,11 +166,12 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(app) = app_weak_async.upgrade() {
                         let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
-                        app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {}", l, name).into());
+                        app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {} ({})", l, name, dial_freq_str(l)).into());
                         app.set_dial_level(l as i32);
                         let telem = TelemetryCollector::collect();
                         let pwr = &telem.power;
                         app.set_dial_name_str(pwr.level_name.clone().into());
+                        app.set_dial_freq_str(dial_freq_str(l).into());
                         if (1..=10).contains(&l) {
                             app.set_dial_watts_str(DIAL_CONFIGS[(l - 1) as usize].est_watts.into());
                         }
@@ -130,9 +188,68 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
 
     {
         let app_weak = app.as_weak();
+        let pending_fan = Arc::new(AtomicU8::new(255));
+        app.on_fan_slider_changed(move |pct| {
+            let p = pct.clamp(0, 100) as u8;
+            if pending_fan.swap(p, Ordering::SeqCst) == p {
+                return;
+            }
+            if let Some(app) = app_weak.upgrade() {
+                app.set_fan_slider_pct(p as i32);
+                app.set_fan_is_auto(false);
+                let (rpm_str, w_str, col) = fan_pct_meta(p);
+                app.set_fan_slider_est_rpm_str(rpm_str.into());
+                app.set_fan_slider_est_watts_str(w_str.into());
+                app.set_fan_slider_color(col);
+                app.set_banner_text(format!("🌪️ Adjusting fans to {}% PWM (Est. {} · {})...", p, rpm_str, w_str).into());
+            }
+            let app_weak_async = app_weak.clone();
+            let pending_async = pending_fan.clone();
+            std::thread::spawn(move || {
+                let _ = FanController::set_percent(p);
+                pending_async.store(255, Ordering::SeqCst);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        let telem = TelemetryCollector::collect();
+                        if let Some(ref f) = telem.fan {
+                            app.set_fan_mode_str(f.mode.as_str().into());
+                            app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", f.cpu_rpm, f.gpu_rpm).into());
+                            app.set_fan_watts_str(format!("{:.1} W", f.est_power_watts).into());
+                        }
+                        let (rpm_str, w_str, col) = fan_pct_meta(p);
+                        app.set_fan_slider_est_rpm_str(rpm_str.into());
+                        app.set_fan_slider_est_watts_str(w_str.into());
+                        app.set_fan_slider_color(col);
+                        app.set_banner_text(format!("🌪️ Fan speed set to {}% PWM ({} · {})", p, rpm_str, w_str).into());
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
         app.on_set_fan_mode(move |mode| {
             let m = mode.to_string();
             if let Some(app) = app_weak.upgrade() {
+                if m == "auto" {
+                    app.set_fan_is_auto(true);
+                    app.set_fan_slider_color(Color::from_argb_u8(255, 0, 230, 118));
+                } else if m == "silent" {
+                    app.set_fan_is_auto(false);
+                    app.set_fan_slider_pct(0);
+                    let (rpm, w, col) = fan_pct_meta(0);
+                    app.set_fan_slider_est_rpm_str(rpm.into());
+                    app.set_fan_slider_est_watts_str(w.into());
+                    app.set_fan_slider_color(col);
+                } else if m == "max" {
+                    app.set_fan_is_auto(false);
+                    app.set_fan_slider_pct(100);
+                    let (rpm, w, col) = fan_pct_meta(100);
+                    app.set_fan_slider_est_rpm_str(rpm.into());
+                    app.set_fan_slider_est_watts_str(w.into());
+                    app.set_fan_slider_color(col);
+                }
                 app.set_banner_text(format!("🌪️ Setting fans to: {}...", m).into());
             }
             let app_weak_async = app_weak.clone();
@@ -148,6 +265,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(ref f) = telem.fan {
                             app.set_fan_mode_str(f.mode.as_str().into());
                             app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", f.cpu_rpm, f.gpu_rpm).into());
+                            app.set_fan_watts_str(format!("{:.1} W", f.est_power_watts).into());
                         }
                         app.set_banner_text(format!("🌪️ Fans updated to: {}", m).into());
                     }

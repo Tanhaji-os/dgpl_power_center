@@ -224,6 +224,7 @@ fn handle_fan(action: Option<String>, value: Option<u8>, json: bool) {
                         println!("🌪️  HP Victus 15 Dual Active Fans");
                         println!("├── CPU Fan Speed : {} RPM", st.cpu_rpm);
                         println!("├── GPU Fan Speed : {} RPM", st.gpu_rpm);
+                        println!("├── Fan Power Draw: {:.1} W", st.est_power_watts);
                         println!("├── PWM Registers : pwm1={} (CPU), pwm2={} (GPU)", st.pwm1, st.pwm2);
                         println!("├── Control Mode  : {}", st.mode);
                         println!("└── ACPI Profile  : {}", st.platform_profile);
@@ -464,7 +465,7 @@ fn handle_telemetry(json: bool) {
         );
         println!("🎮 NVIDIA GPU      : {} (D3cold 0.0W: {})", telem.gpu.runtime_status, telem.gpu.is_d3cold);
         if let Some(f) = telem.fan {
-            println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({})", f.cpu_rpm, f.gpu_rpm, f.mode);
+            println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({}) · {:.1} W", f.cpu_rpm, f.gpu_rpm, f.mode, f.est_power_watts);
         }
         println!("══════════════════════════════════════════");
     }

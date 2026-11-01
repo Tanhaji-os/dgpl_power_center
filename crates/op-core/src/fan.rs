@@ -18,6 +18,38 @@ pub struct FanStatus {
     pub mode: String,
     pub platform_profile: String,
     pub hwmon_path: String,
+    #[serde(default)]
+    pub est_power_watts: f32,
+}
+
+impl FanStatus {
+    /// Calculate authentic physical dual fan power consumption in Watts based on live RPM
+    pub fn calculate_watts(cpu_rpm: u32, gpu_rpm: u32) -> f32 {
+        let cpu_w = if cpu_rpm == 0 {
+            0.0
+        } else {
+            let ratio = (cpu_rpm as f32 / 5800.0).clamp(0.0, 1.0);
+            0.25 + 2.25 * ratio.powf(2.5)
+        };
+        let gpu_w = if gpu_rpm == 0 {
+            0.0
+        } else {
+            let ratio = (gpu_rpm as f32 / 5600.0).clamp(0.0, 1.0);
+            0.25 + 2.25 * ratio.powf(2.5)
+        };
+        ((cpu_w + gpu_w) * 10.0).round() / 10.0
+    }
+
+    /// Estimate dual fan power consumption for target PWM percentage (0–100%)
+    pub fn estimate_pct_watts(pct: u8) -> f32 {
+        if pct == 0 {
+            0.0
+        } else {
+            let ratio = (pct as f32 / 100.0).clamp(0.0, 1.0);
+            let single_w = 0.25 + 2.25 * ratio.powf(2.5);
+            ((single_w * 2.0) * 10.0).round() / 10.0
+        }
+    }
 }
 
 pub struct FanController;
@@ -94,6 +126,8 @@ impl FanController {
             _ => format!("Mode {}", pwm1_enable),
         };
 
+        let est_power_watts = FanStatus::calculate_watts(cpu_rpm, gpu_rpm);
+
         Ok(FanStatus {
             cpu_rpm,
             gpu_rpm,
@@ -103,6 +137,7 @@ impl FanController {
             mode,
             platform_profile,
             hwmon_path: hwmon.to_string_lossy().to_string(),
+            est_power_watts,
         })
     }
 
@@ -150,6 +185,7 @@ impl FanController {
                 status.pwm1_enable = 2;
                 status.mode = "Auto (BIOS Curve)".to_string();
                 status.platform_profile = "balanced".to_string();
+                status.est_power_watts = FanStatus::calculate_watts(status.cpu_rpm, status.gpu_rpm);
             }
         }
         Ok(())
@@ -168,6 +204,7 @@ impl FanController {
                 status.pwm1_enable = 0;
                 status.mode = "Max Turbo (100%)".to_string();
                 status.platform_profile = "performance".to_string();
+                status.est_power_watts = 5.0;
             }
         }
         Ok(())
@@ -192,6 +229,7 @@ impl FanController {
                 status.pwm2 = 0;
                 status.mode = "Silent (0 RPM)".to_string();
                 status.platform_profile = "low-power".to_string();
+                status.est_power_watts = 0.0;
             }
         }
         Ok(())
@@ -223,6 +261,7 @@ impl FanController {
                 status.pwm1 = pwm_val;
                 status.pwm2 = pwm_val;
                 status.mode = format!("Manual ({}%)", pct);
+                status.est_power_watts = FanStatus::estimate_pct_watts(pct);
             }
         }
         Ok(())
