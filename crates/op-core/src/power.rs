@@ -403,8 +403,11 @@ impl PowerController {
             }
         }
 
-        // Apply display refresh rate configured for this dial level
-        let _ = crate::display::DisplayController::set_refresh_rate(cfg.display_hz);
+        // Apply display refresh rate, but respect user's "auto" policy so dial changes never hijack display mode
+        let current_display_override = crate::display::DisplayController::get_override_setting();
+        if current_display_override == "auto" {
+            let _ = crate::display::DisplayController::set_refresh_rate("auto");
+        }
 
         // Persist mode to user runtime dir and /tmp for synchronization
         let _ = fs::write("/run/user/1000/op-power-mode", level.to_string());

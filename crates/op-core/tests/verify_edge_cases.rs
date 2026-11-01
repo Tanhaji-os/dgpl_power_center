@@ -38,6 +38,9 @@ fn test_dimension_2_idempotency() {
     assert!(d1.is_ok(), "Initial 60Hz set must succeed");
     let d2 = DisplayController::set_refresh_rate("60");
     assert!(d2.is_ok(), "Idempotent 60Hz set must succeed");
+
+    // Clean up test environment: restore display override to auto
+    let _ = DisplayController::set_refresh_rate("auto");
 }
 
 #[test]
@@ -96,6 +99,10 @@ fn test_dimension_4_persistence_sync() {
     assert_eq!(user_mode_10.trim(), "10");
     let detected_10 = PowerController::detect_current_dial_level();
     assert_eq!(detected_10, Some(10), "Level 10 must persist and not be stuck at 6");
+
+    // Clean up test environment: restore power policy and display override to auto
+    let _ = PowerController::set_power_policy("auto");
+    let _ = DisplayController::set_refresh_rate("auto");
 }
 
 #[test]
