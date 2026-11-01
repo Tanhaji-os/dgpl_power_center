@@ -143,16 +143,19 @@ impl SensorController {
         match policy {
             "disabled" | "block" => {
                 Self::write_policy("location", "disabled");
-                // Stop geoclue if running
-                let _ = Command::new("systemctl").args(["--user", "stop", "geoclue.service"]).status();
+                let _ = Command::new("sudo").args(["-n", "systemctl", "stop", "geoclue.service"]).status();
                 Ok(())
             }
             "enabled" | "allow" | "active" => {
                 Self::write_policy("location", "enabled");
+                let _ = Command::new("sudo").args(["-n", "systemctl", "start", "geoclue.service"]).status();
                 Ok(())
             }
             "auto" => {
                 Self::write_policy("location", "auto");
+                let is_ac = crate::power::PowerController::is_ac_online();
+                let cmd = if is_ac { "start" } else { "stop" };
+                let _ = Command::new("sudo").args(["-n", "systemctl", cmd, "geoclue.service"]).status();
                 Ok(())
             }
             _ => Err("Invalid location policy. Use 'disabled', 'enabled', or 'auto'".to_string()),

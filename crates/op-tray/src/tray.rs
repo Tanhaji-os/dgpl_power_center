@@ -859,6 +859,35 @@ impl Tray for OpTray {
                         ..Default::default()
                     }.into(),
                 ],
+                "usb" => vec![
+                    CheckmarkItem {
+                        label: "🔄 Smart Autosuspend (PnP on Plug)".to_string(),
+                        checked: dev.policy == "auto_plug",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_usb_policy("auto_plug");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "⚡ Full Power (Zero Latency)".to_string(),
+                        checked: dev.policy == "full_power",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_usb_policy("full_power");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                    CheckmarkItem {
+                        label: "🛑 Hardware Power Cut (0.0W External)".to_string(),
+                        checked: dev.policy == "disabled",
+                        activate: Box::new(|this: &mut Self| {
+                            let _ = PcieController::set_usb_policy("disabled");
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }.into(),
+                ],
                 _ => vec![],
             };
             pcie_items.push(

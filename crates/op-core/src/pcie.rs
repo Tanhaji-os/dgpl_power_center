@@ -187,6 +187,87 @@ impl PcieController {
     }
 
     // ==========================================
+    // 5. AMD USB4 / xHCI Host Controllers & Autosuspend
+    // ==========================================
+    pub const USB_PCIE_CONTROLLERS: &[&str] = &[
+        "0000:06:00.3",
+        "0000:06:00.4",
+        "0000:07:00.0",
+        "0000:07:00.3",
+        "0000:07:00.4",
+    ];
+
+    pub fn get_external_usb_devices() -> Vec<String> {
+        let mut list = Vec::new();
+        let usb_dev_dir = Path::new("/sys/bus/usb/devices");
+        if let Ok(entries) = fs::read_dir(usb_dev_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                // Exclude root hubs (usb1..usb9) and internal camera (1-3) & bluetooth (1-4)
+                if !name_str.starts_with("usb") && name_str != "1-3" && name_str != "1-4" {
+                    let prod_path = entry.path().join("product");
+                    if let Ok(prod) = fs::read_to_string(prod_path) {
+                        let trimmed = prod.trim();
+                        if !trimmed.is_empty() {
+                            list.push(format!("{}: {}", name_str, trimmed));
+                        }
+                    }
+                }
+            }
+        }
+        list
+    }
+
+    pub fn is_usb_autosuspend_on() -> bool {
+        // Check power/control on external hub usb3
+        fs::read_to_string("/sys/bus/usb/devices/usb3/power/control")
+            .map(|s| s.trim() == "auto")
+            .unwrap_or(false)
+    }
+
+    pub fn set_usb_policy(policy: &str) -> Result<(), String> {
+        match policy {
+            "disabled" | "off" => {
+                Self::write_policy("usb", "disabled");
+                // For external USB controllers (06:00.4, 07:00.0, 07:00.3, 07:00.4), force auto suspend with 0ms delay
+                for bdf in &Self::USB_PCIE_CONTROLLERS[1..] {
+                    let _ = fs::write(format!("/sys/bus/pci/devices/{}/power/control", bdf), "auto");
+                }
+                for i in 3..=9 {
+                    let _ = fs::write(format!("/sys/bus/usb/devices/usb{}/power/control", i), "auto");
+                    let _ = fs::write(format!("/sys/bus/usb/devices/usb{}/power/autosuspend_delay_ms", i), "0");
+                }
+                Ok(())
+            }
+            "full_power" | "full" | "on" => {
+                Self::write_policy("usb", "full_power");
+                // Force controllers and hubs active
+                for bdf in Self::USB_PCIE_CONTROLLERS {
+                    let _ = fs::write(format!("/sys/bus/pci/devices/{}/power/control", bdf), "on");
+                }
+                for i in 1..=9 {
+                    let _ = fs::write(format!("/sys/bus/usb/devices/usb{}/power/control", i), "on");
+                }
+                Ok(())
+            }
+            "auto_plug" | "auto" | "eco" => {
+                Self::write_policy("usb", "auto_plug");
+                // Allow dynamic autosuspend on all controllers and hubs (2s timeout)
+                for bdf in Self::USB_PCIE_CONTROLLERS {
+                    let _ = fs::write(format!("/sys/bus/pci/devices/{}/power/control", bdf), "auto");
+                }
+                for i in 1..=9 {
+                    let _ = fs::write(format!("/sys/bus/usb/devices/usb{}/power/control", i), "auto");
+                    let _ = fs::write(format!("/sys/bus/usb/devices/usb{}/power/autosuspend_delay_ms", i), "2000");
+                }
+                Ok(())
+            }
+            _ => Err("Invalid USB policy. Use 'auto_plug', 'full_power', or 'disabled'".to_string()),
+        }
+    }
+
+    // ==========================================
     // Device Enumeration List
     // ==========================================
     pub fn list_devices() -> Vec<PcieDeviceStatus> {
@@ -288,6 +369,31 @@ impl PcieController {
             extra_info: gpu_extra,
         });
 
+        // 5. AMD Rembrandt USB4 / xHCI Host Controllers
+        let ext_usb = Self::get_external_usb_devices();
+        let usb_ps = Self::is_usb_autosuspend_on();
+        let usb_policy = Self::read_policy("usb", "auto_plug");
+        let usb_extra = if !ext_usb.is_empty() {
+            format!("{} Active Device(s) Plugged", ext_usb.len())
+        } else if usb_policy == "disabled" {
+            "Disabled (0.0W External)".to_string()
+        } else if usb_ps {
+            "Smart Autosuspend (0.0W Standby)".to_string()
+        } else {
+            "Full Power (Always Awake)".to_string()
+        };
+
+        devices.push(PcieDeviceStatus {
+            id: "usb".to_string(),
+            display_name: "AMD Rembrandt USB4 / xHCI".to_string(),
+            bdf: "0000:06:00.3..07:00.4".to_string(),
+            driver: "xhci_hcd".to_string(),
+            runtime_status: if ext_usb.is_empty() && (usb_ps || usb_policy == "disabled") { "suspended".to_string() } else { "active".to_string() },
+            policy: usb_policy,
+            is_plugged: !ext_usb.is_empty(),
+            extra_info: usb_extra,
+        });
+
         devices
     }
 
@@ -297,6 +403,7 @@ impl PcieController {
             "sd" => Self::set_sd_policy(policy),
             "wifi" => Self::set_wifi_policy(policy),
             "gpu" => Self::set_gpu_policy(policy),
+            "usb" => Self::set_usb_policy(policy),
             _ => Err(format!("Unknown PCIe device: {}", device)),
         }
     }
@@ -332,6 +439,12 @@ impl PcieController {
         let gpu_pol = Self::read_policy("gpu", "auto_plug");
         if gpu_pol == "auto_plug" {
             let _ = fs::write("/sys/bus/pci/devices/0000:01:00.0/power/control", "auto");
+        }
+
+        // 4. USB Autosuspend Sync
+        let usb_pol = Self::read_policy("usb", "auto_plug");
+        if usb_pol == "auto_plug" {
+            let _ = Self::set_usb_policy("auto_plug");
         }
 
         Ok(())

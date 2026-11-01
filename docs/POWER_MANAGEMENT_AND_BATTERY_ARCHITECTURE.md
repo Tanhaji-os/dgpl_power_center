@@ -288,6 +288,7 @@ The **Granular PCIe Slot Manager** (`crates/op-core/src/pcie.rs`) decouples bus-
 | **Realtek SD Card Reader** | `0000:04:00.0` (`rtsx_pci`) | Unbinds driver when unused; cuts interface power to 0.0W | `🔄 Auto Standby` · `⚡ Full Power` · `🛑 Unbound (0.0W)` |
 | **MediaTek MT7921 Wi-Fi 6** | `0000:03:00.0` (`mt7921e`) | 802.11ax IEEE dynamic power-save gating via `iw` | `🔄 Auto IEEE PS` · `⚡ Low-Ping Performance` · `🛑 Radio Off (0.0W)` |
 | **NVIDIA GeForce RTX 2050** | `0000:01:00.0` (`nvidia`) | D3cold PCIe power rail severance (0.0W) with process auto-cleanup | `🔄 Auto D3cold` · `⚡ D0 Active Mode` · `🛑 Force Clean D3cold (0.0W)` |
+| **AMD Rembrandt USB4 / xHCI** | `0000:06:00.3..07:00.4` (`xhci_hcd`) | Smart Autosuspend: Automatically puts 5 host controllers & 9 root hubs into D3hot sleep when no external peripherals are connected (saves ~0.5W–1.2W on battery); wakes on plug | `🔄 Smart Autosuspend` · `⚡ Full Power` · `🛑 Disabled (0.0W External)` |
 
 ---
 
@@ -313,6 +314,7 @@ op pcie eth  [auto|full|eco|disabled]
 op pcie sd   [auto|full|disabled]
 op pcie wifi [auto|full|disabled]
 op pcie gpu  [auto|full|disabled]
+op pcie usb  [auto|full|disabled]
 ```
 
 ---

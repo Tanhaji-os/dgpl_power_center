@@ -59,7 +59,7 @@ enum Commands {
 
     /// Granular Per-Device PCIe Slot Manager & Smart Plug-and-Play Power Orchestrator
     Pcie {
-        /// Subcommand or device: 'list', 'status', 'set', 'eth', 'sd', 'wifi', 'gpu'
+        /// Subcommand or device: 'list', 'status', 'set', 'eth', 'sd', 'wifi', 'gpu', 'usb'
         target: Option<String>,
         /// Mode or device: 'auto', 'full', 'eco', 'disabled' (or device if target is 'set')
         mode: Option<String>,
@@ -496,11 +496,12 @@ fn handle_telemetry(json: bool) {
             if telem.sensors.bluetooth_off { "Off" } else { "Active" }
         );
         println!(
-            "⚡ PCIe Devices    : Ethernet {} · SD {} · Wi-Fi {} · dGPU {}",
+            "⚡ PCIe Devices    : Ethernet {} · SD {} · Wi-Fi {} · dGPU {} · USB {}",
             if telem.pcie.iter().find(|d| d.id == "eth").map(|d| d.is_plugged).unwrap_or(false) { "Connected" } else { "Sleep" },
             if telem.pcie.iter().find(|d| d.id == "sd").map(|d| d.runtime_status == "active").unwrap_or(false) { "Active" } else { "Sleep" },
             if telem.pcie.iter().find(|d| d.id == "wifi").map(|d| d.extra_info.contains("PowerSave: On")).unwrap_or(false) { "PowerSave" } else { "MaxPerf" },
-            if telem.gpu.is_d3cold { "D3cold 0W" } else { "D0" }
+            if telem.gpu.is_d3cold { "D3cold 0W" } else { "D0" },
+            if telem.pcie.iter().find(|d| d.id == "usb").map(|d| d.is_plugged).unwrap_or(false) { "Active" } else { "Autosuspend" }
         );
         println!("══════════════════════════════════════════");
     }
@@ -632,11 +633,11 @@ fn handle_pcie(target: Option<String>, mode: Option<String>, extra: Option<Strin
                     }
                 }
             } else {
-                eprintln!("Usage: op pcie set <eth|sd|wifi|gpu> <auto|full|eco|disabled>");
+                eprintln!("Usage: op pcie set <eth|sd|wifi|gpu|usb> <auto|full|eco|disabled>");
                 std::process::exit(1);
             }
         }
-        "eth" | "sd" | "wifi" | "gpu" => {
+        "eth" | "sd" | "wifi" | "gpu" | "usb" => {
             if let Some(pol) = mode {
                 match PcieController::set_device_policy(&tgt, &pol) {
                     Ok(_) => println!("✅ PCIe device '{}' policy updated to '{}'", tgt, pol),

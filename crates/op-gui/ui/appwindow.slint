@@ -248,6 +248,8 @@ export component AppWindow inherits Window {
     in-out property <string> wifi_policy: "auto_plug";
     in-out property <string> gpu_pcie_status: "D3cold 0.0W";
     in-out property <string> gpu_pcie_policy: "auto_plug";
+    in-out property <string> usb_status: "Smart Autosuspend (0W Standby)";
+    in-out property <string> usb_policy: "auto_plug";
 
     callback dial_selected(int);
     callback set_power_policy(string);
@@ -1003,6 +1005,37 @@ export component AppWindow inherits Window {
                                 is_active: root.gpu_pcie_policy == "disabled";
                                 active_color: #e040fb;
                                 clicked => { root.set_pcie_policy("gpu", "disabled"); }
+                            }
+                        }
+
+                        // USB4 / xHCI Host Controllers
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🔌 USB Ports:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: root.usb_policy == "auto_plug" ? "🔄 Smart Autosuspend" : "🔄 Auto Standby";
+                                is_active: root.usb_policy == "auto_plug";
+                                active_color: #00e676;
+                                clicked => { root.set_pcie_policy("usb", "auto_plug"); }
+                            }
+                            ActionButton {
+                                text: "⚡ Full Power";
+                                is_active: root.usb_policy == "full_power";
+                                active_color: #00e5ff;
+                                clicked => { root.set_pcie_policy("usb", "full_power"); }
+                            }
+                            ActionButton {
+                                text: root.usb_policy == "disabled" ? "🛑 Disabled (0W)" : "🛑 Disable (0W)";
+                                is_active: root.usb_policy == "disabled";
+                                active_color: #ff5252;
+                                clicked => { root.set_pcie_policy("usb", "disabled"); }
                             }
                         }
                     }

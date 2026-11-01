@@ -231,6 +231,10 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_gpu_pcie_status(gpu.extra_info.clone().into());
                 app.set_gpu_pcie_policy(gpu.policy.clone().into());
             }
+            if let Some(usb) = telem.pcie.iter().find(|d| d.id == "usb") {
+                app.set_usb_status(usb.extra_info.clone().into());
+                app.set_usb_policy(usb.policy.clone().into());
+            }
 
             // Power Dial
             let lvl = pwr.level.unwrap_or(5);
@@ -613,6 +617,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                     "sd" => app.set_sd_policy(p_str.clone().into()),
                     "wifi" => app.set_wifi_policy(p_str.clone().into()),
                     "gpu" => app.set_gpu_pcie_policy(p_str.clone().into()),
+                    "usb" => app.set_usb_policy(p_str.clone().into()),
                     _ => {}
                 }
                 app.set_banner_text(format!("⚡ Configuring PCIe '{}' -> {}...", d_str, p_str).into());
