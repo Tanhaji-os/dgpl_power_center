@@ -52,9 +52,34 @@ impl FanStatus {
     }
 }
 
+const FAN_MODE_FILES: &[&str] = &[
+    "/run/user/1000/op-fan-mode",
+    "/tmp/op-fan-mode",
+];
+
 pub struct FanController;
 
 impl FanController {
+    /// Persist authoritative user fan target
+    pub fn save_fan_mode(mode: &str) {
+        for path in FAN_MODE_FILES {
+            let _ = fs::write(path, mode);
+        }
+    }
+
+    /// Read authoritative user fan target
+    pub fn get_saved_fan_mode() -> Option<String> {
+        for path in FAN_MODE_FILES {
+            if let Ok(content) = fs::read_to_string(path) {
+                let trimmed = content.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        None
+    }
+
     /// Discovers the HP WMI hwmon directory path
     pub fn find_hwmon() -> Result<PathBuf, String> {
         // 1. Direct platform device path
@@ -146,10 +171,10 @@ impl FanController {
         // 1. Check if we have a valid cached reading
         if let Ok(guard) = CACHED_FAN_STATUS.read() {
             if let Some((instant, ref status)) = *guard {
-                if instant.elapsed() < Duration::from_millis(2500) {
+                if instant.elapsed() < Duration::from_millis(3000) {
                     return Ok(status.clone());
                 }
-                // Cache is >2.5s old: spawn non-blocking background thread to refresh hardware registers
+                // Cache is >3.0s old: spawn non-blocking background thread to refresh hardware registers
                 if !IS_SAMPLING_FANS.swap(true, Ordering::SeqCst) {
                     std::thread::spawn(|| {
                         if let Ok(fresh) = Self::read_hardware_status() {
@@ -174,44 +199,65 @@ impl FanController {
 
     /// Restore dynamic auto curve managed by EC BIOS
     pub fn set_auto() -> Result<(), String> {
+        Self::save_fan_mode("auto");
         let hwmon = Self::find_hwmon()?;
         fs::write(hwmon.join("pwm1_enable"), "2")
             .map_err(|e| format!("Failed to set pwm1_enable to 2 (auto): {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "balanced");
 
-        // Optimistically update cache
+        // Optimistically update cache with fresh Instant and live RPM
         if let Ok(mut w) = CACHED_FAN_STATUS.write() {
-            if let Some((_, ref mut status)) = *w {
-                status.pwm1_enable = 2;
-                status.mode = "Auto (BIOS Curve)".to_string();
-                status.platform_profile = "balanced".to_string();
-                status.est_power_watts = FanStatus::calculate_watts(status.cpu_rpm, status.gpu_rpm);
-            }
+            let (cpu_rpm, gpu_rpm) = w.as_ref().map(|(_, s)| (s.cpu_rpm, s.gpu_rpm)).unwrap_or((0, 0));
+            *w = Some((
+                Instant::now(),
+                FanStatus {
+                    cpu_rpm,
+                    gpu_rpm,
+                    pwm1: 0,
+                    pwm2: 0,
+                    pwm1_enable: 2,
+                    mode: "Auto (BIOS Curve)".to_string(),
+                    platform_profile: "balanced".to_string(),
+                    hwmon_path: hwmon.to_string_lossy().to_string(),
+                    est_power_watts: FanStatus::calculate_watts(cpu_rpm, gpu_rpm),
+                },
+            ));
         }
         Ok(())
     }
 
     /// Force fans to 100% max turbo boost
     pub fn set_max() -> Result<(), String> {
+        Self::save_fan_mode("max");
         let hwmon = Self::find_hwmon()?;
         fs::write(hwmon.join("pwm1_enable"), "0")
             .map_err(|e| format!("Failed to set pwm1_enable to 0 (max): {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "performance");
 
-        // Optimistically update cache
+        // Optimistically update cache with fresh Instant
         if let Ok(mut w) = CACHED_FAN_STATUS.write() {
-            if let Some((_, ref mut status)) = *w {
-                status.pwm1_enable = 0;
-                status.mode = "Max Turbo (100%)".to_string();
-                status.platform_profile = "performance".to_string();
-                status.est_power_watts = 5.0;
-            }
+            let (cpu_rpm, gpu_rpm) = w.as_ref().map(|(_, s)| (s.cpu_rpm.max(5000), s.gpu_rpm.max(4800))).unwrap_or((5600, 5400));
+            *w = Some((
+                Instant::now(),
+                FanStatus {
+                    cpu_rpm,
+                    gpu_rpm,
+                    pwm1: 255,
+                    pwm2: 255,
+                    pwm1_enable: 0,
+                    mode: "Max Turbo (100%)".to_string(),
+                    platform_profile: "performance".to_string(),
+                    hwmon_path: hwmon.to_string_lossy().to_string(),
+                    est_power_watts: 5.0,
+                },
+            ));
         }
         Ok(())
     }
 
     /// Force fans to silent (0 RPM manual PWM, low-power profile)
     pub fn set_silent() -> Result<(), String> {
+        Self::save_fan_mode("silent");
         let hwmon = Self::find_hwmon()?;
         fs::write(hwmon.join("pwm1_enable"), "1")
             .map_err(|e| format!("Failed to enable manual PWM: {}", e))?;
@@ -221,16 +267,22 @@ impl FanController {
             .map_err(|e| format!("Failed to write pwm2: {}", e))?;
         let _ = fs::write("/sys/firmware/acpi/platform_profile", "low-power");
 
-        // Optimistically update cache
+        // Optimistically update cache with fresh Instant
         if let Ok(mut w) = CACHED_FAN_STATUS.write() {
-            if let Some((_, ref mut status)) = *w {
-                status.pwm1_enable = 1;
-                status.pwm1 = 0;
-                status.pwm2 = 0;
-                status.mode = "Silent (0 RPM)".to_string();
-                status.platform_profile = "low-power".to_string();
-                status.est_power_watts = 0.0;
-            }
+            *w = Some((
+                Instant::now(),
+                FanStatus {
+                    cpu_rpm: 0,
+                    gpu_rpm: 0,
+                    pwm1: 0,
+                    pwm2: 0,
+                    pwm1_enable: 1,
+                    mode: "Silent (0 RPM)".to_string(),
+                    platform_profile: "low-power".to_string(),
+                    hwmon_path: hwmon.to_string_lossy().to_string(),
+                    est_power_watts: 0.0,
+                },
+            ));
         }
         Ok(())
     }
@@ -244,6 +296,7 @@ impl FanController {
             return Self::set_max();
         }
 
+        Self::save_fan_mode(&format!("manual:{}", pct));
         let hwmon = Self::find_hwmon()?;
         let pwm_val = ((pct as u32 * 255) / 100) as u8;
 
@@ -254,15 +307,23 @@ impl FanController {
         fs::write(hwmon.join("pwm2"), pwm_val.to_string())
             .map_err(|e| format!("Failed to set pwm2: {}", e))?;
 
-        // Optimistically update cache
+        // Optimistically update cache with fresh Instant
         if let Ok(mut w) = CACHED_FAN_STATUS.write() {
-            if let Some((_, ref mut status)) = *w {
-                status.pwm1_enable = 1;
-                status.pwm1 = pwm_val;
-                status.pwm2 = pwm_val;
-                status.mode = format!("Manual ({}%)", pct);
-                status.est_power_watts = FanStatus::estimate_pct_watts(pct);
-            }
+            let (cpu_rpm, gpu_rpm) = w.as_ref().map(|(_, s)| (s.cpu_rpm, s.gpu_rpm)).unwrap_or((0, 0));
+            *w = Some((
+                Instant::now(),
+                FanStatus {
+                    cpu_rpm,
+                    gpu_rpm,
+                    pwm1: pwm_val,
+                    pwm2: pwm_val,
+                    pwm1_enable: 1,
+                    mode: format!("Manual ({}%)", pct),
+                    platform_profile: "balanced".to_string(),
+                    hwmon_path: hwmon.to_string_lossy().to_string(),
+                    est_power_watts: FanStatus::estimate_pct_watts(pct),
+                },
+            ));
         }
         Ok(())
     }

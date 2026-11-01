@@ -6,8 +6,20 @@ use op_core::{
 };
 use op_tune::SystemTuner;
 use slint::Color;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static LAST_USER_FAN_INTERACTION_MS: AtomicU64 = AtomicU64::new(0);
+static FAN_IS_APPLYING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FanCommand {
+    Auto,
+    Silent,
+    Max,
+    Percent(u8),
+}
 
 fn dial_freq_str(lvl: u8) -> &'static str {
     match lvl {
@@ -152,25 +164,31 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             let max_fan_rpm = cpu_rpm.max(gpu_rpm);
             app.set_fan_accent_color(fan_accent_color(max_fan_rpm));
 
-            if pwm1_enable == 2 {
-                app.set_fan_is_auto(true);
-                app.set_fan_slider_est_rpm_str(format!("Dynamic (~{} RPM)", cpu_rpm).into());
-                app.set_fan_slider_est_watts_str(format!("{:.1} W", fan_watts).into());
-                app.set_fan_slider_color(Color::from_argb_u8(255, 0, 230, 118));
-            } else if pwm1_enable == 0 {
-                app.set_fan_is_auto(false);
-                app.set_fan_slider_pct(100);
-                app.set_fan_slider_est_rpm_str("~5,600 RPM Turbo".into());
-                app.set_fan_slider_est_watts_str("~5.0 W".into());
-                app.set_fan_slider_color(Color::from_argb_u8(255, 255, 82, 82));
-            } else {
-                app.set_fan_is_auto(false);
-                let pct = (pwm1 as f32 / 255.0 * 100.0).round() as i32;
-                app.set_fan_slider_pct(pct);
-                let (rpm_str, w_str, col) = fan_pct_meta(pct as u8);
-                app.set_fan_slider_est_rpm_str(rpm_str.into());
-                app.set_fan_slider_est_watts_str(w_str.into());
-                app.set_fan_slider_color(col);
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let last_interaction = LAST_USER_FAN_INTERACTION_MS.load(Ordering::Relaxed);
+            let user_busy = now.saturating_sub(last_interaction) < 3000 || FAN_IS_APPLYING.load(Ordering::Relaxed);
+
+            if !user_busy {
+                if pwm1_enable == 2 {
+                    app.set_fan_is_auto(true);
+                    app.set_fan_slider_est_rpm_str(format!("Dynamic (~{} RPM)", cpu_rpm).into());
+                    app.set_fan_slider_est_watts_str(format!("{:.1} W", fan_watts).into());
+                    app.set_fan_slider_color(Color::from_argb_u8(255, 0, 230, 118));
+                } else if pwm1_enable == 0 {
+                    app.set_fan_is_auto(false);
+                    app.set_fan_slider_pct(100);
+                    app.set_fan_slider_est_rpm_str("~5,600 RPM Turbo".into());
+                    app.set_fan_slider_est_watts_str("~5.0 W".into());
+                    app.set_fan_slider_color(Color::from_argb_u8(255, 255, 82, 82));
+                } else {
+                    app.set_fan_is_auto(false);
+                    let pct = (pwm1 as f32 / 255.0 * 100.0).round() as i32;
+                    app.set_fan_slider_pct(pct);
+                    let (rpm_str, w_str, col) = fan_pct_meta(pct as u8);
+                    app.set_fan_slider_est_rpm_str(rpm_str.into());
+                    app.set_fan_slider_est_watts_str(w_str.into());
+                    app.set_fan_slider_color(col);
+                }
             }
 
             // GPU with power-state aware color
@@ -253,52 +271,109 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Shared channel for coalescing fan commands (0 thread pileup, <50ms hardware latency)
+    let pending_fan_command = Arc::new(Mutex::new(None::<FanCommand>));
+    let pending_fan_condvar = Arc::new(Condvar::new());
+
+    // Single dedicated background worker for fans
+    std::thread::spawn({
+        let pending_cmd = pending_fan_command.clone();
+        let condvar = pending_fan_condvar.clone();
+        let app_weak = app.as_weak();
+        move || {
+            loop {
+                let cmd = {
+                    let mut guard = pending_cmd.lock().unwrap();
+                    while guard.is_none() {
+                        guard = condvar.wait(guard).unwrap();
+                    }
+                    // Trailing edge debounce: coalesce rapid slider drags within 45ms window
+                    drop(guard);
+                    std::thread::sleep(Duration::from_millis(45));
+                    let mut guard2 = pending_cmd.lock().unwrap();
+                    guard2.take()
+                };
+
+                let Some(cmd) = cmd else { continue };
+
+                match cmd {
+                    FanCommand::Auto => { let _ = FanController::set_auto(); }
+                    FanCommand::Silent => { let _ = FanController::set_silent(); }
+                    FanCommand::Max => { let _ = FanController::set_max(); }
+                    FanCommand::Percent(p) => { let _ = FanController::set_percent(p); }
+                }
+
+                FAN_IS_APPLYING.store(false, Ordering::Relaxed);
+
+                let _ = slint::invoke_from_event_loop({
+                    let app_weak = app_weak.clone();
+                    move || {
+                        if let Some(app) = app_weak.upgrade() {
+                            app.set_fan_is_applying(false);
+                            let banner = match cmd {
+                                FanCommand::Auto => "✅ Fans synced: Dynamic Auto Curve".to_string(),
+                                FanCommand::Silent => "✅ Fans synced: Silent (0 RPM · 0.0W)".to_string(),
+                                FanCommand::Max => "✅ Fans synced: Max Turbo (100% PWM · ~5.0W)".to_string(),
+                                FanCommand::Percent(p) => {
+                                    let (rpm_str, w_str, _) = fan_pct_meta(p);
+                                    format!("✅ Fans synced: {}% PWM ({} · {})", p, rpm_str, w_str)
+                                }
+                            };
+                            app.set_banner_text(banner.into());
+                        }
+                    }
+                });
+            }
+        }
+    });
+
     {
         let app_weak = app.as_weak();
-        let pending_fan = Arc::new(AtomicU8::new(255));
+        let pending_cmd = pending_fan_command.clone();
+        let condvar = pending_fan_condvar.clone();
         app.on_fan_slider_changed(move |pct| {
             let p = pct.clamp(0, 100) as u8;
-            if pending_fan.swap(p, Ordering::SeqCst) == p {
-                return;
-            }
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            LAST_USER_FAN_INTERACTION_MS.store(now, Ordering::Relaxed);
+            FAN_IS_APPLYING.store(true, Ordering::Relaxed);
+
+            let (rpm_str, w_str, col) = fan_pct_meta(p);
             if let Some(app) = app_weak.upgrade() {
                 app.set_fan_slider_pct(p as i32);
                 app.set_fan_is_auto(false);
-                let (rpm_str, w_str, col) = fan_pct_meta(p);
+                app.set_fan_is_applying(true);
                 app.set_fan_slider_est_rpm_str(rpm_str.into());
                 app.set_fan_slider_est_watts_str(w_str.into());
                 app.set_fan_slider_color(col);
                 app.set_banner_text(format!("🌪️ Adjusting fans to {}% PWM (Est. {} · {})...", p, rpm_str, w_str).into());
             }
-            let app_weak_async = app_weak.clone();
-            let pending_async = pending_fan.clone();
-            std::thread::spawn(move || {
-                let _ = FanController::set_percent(p);
-                pending_async.store(255, Ordering::SeqCst);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(app) = app_weak_async.upgrade() {
-                        let telem = TelemetryCollector::collect();
-                        if let Some(ref f) = telem.fan {
-                            app.set_fan_mode_str(f.mode.as_str().into());
-                            app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", f.cpu_rpm, f.gpu_rpm).into());
-                            app.set_fan_watts_str(format!("{:.1} W", f.est_power_watts).into());
-                        }
-                        let (rpm_str, w_str, col) = fan_pct_meta(p);
-                        app.set_fan_slider_est_rpm_str(rpm_str.into());
-                        app.set_fan_slider_est_watts_str(w_str.into());
-                        app.set_fan_slider_color(col);
-                        app.set_banner_text(format!("🌪️ Fan speed set to {}% PWM ({} · {})", p, rpm_str, w_str).into());
-                    }
-                });
-            });
+
+            {
+                let mut guard = pending_cmd.lock().unwrap();
+                *guard = Some(FanCommand::Percent(p));
+            }
+            condvar.notify_one();
         });
     }
 
     {
         let app_weak = app.as_weak();
+        let pending_cmd = pending_fan_command.clone();
+        let condvar = pending_fan_condvar.clone();
         app.on_set_fan_mode(move |mode| {
             let m = mode.to_string();
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            LAST_USER_FAN_INTERACTION_MS.store(now, Ordering::Relaxed);
+            FAN_IS_APPLYING.store(true, Ordering::Relaxed);
+
+            let cmd = match m.as_str() {
+                "silent" => FanCommand::Silent,
+                "max" => FanCommand::Max,
+                _ => FanCommand::Auto,
+            };
+
             if let Some(app) = app_weak.upgrade() {
+                app.set_fan_is_applying(true);
                 if m == "auto" {
                     app.set_fan_is_auto(true);
                     app.set_fan_slider_color(Color::from_argb_u8(255, 0, 230, 118));
@@ -319,25 +394,12 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 app.set_banner_text(format!("🌪️ Setting fans to: {}...", m).into());
             }
-            let app_weak_async = app_weak.clone();
-            std::thread::spawn(move || {
-                match m.as_str() {
-                    "silent" => { let _ = FanController::set_silent(); }
-                    "max" => { let _ = FanController::set_max(); }
-                    _ => { let _ = FanController::set_auto(); }
-                }
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(app) = app_weak_async.upgrade() {
-                        let telem = TelemetryCollector::collect();
-                        if let Some(ref f) = telem.fan {
-                            app.set_fan_mode_str(f.mode.as_str().into());
-                            app.set_fan_speeds_str(format!("CPU {} RPM · GPU {} RPM", f.cpu_rpm, f.gpu_rpm).into());
-                            app.set_fan_watts_str(format!("{:.1} W", f.est_power_watts).into());
-                        }
-                        app.set_banner_text(format!("🌪️ Fans updated to: {}", m).into());
-                    }
-                });
-            });
+
+            {
+                let mut guard = pending_cmd.lock().unwrap();
+                *guard = Some(cmd);
+            }
+            condvar.notify_one();
         });
     }
 

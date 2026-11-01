@@ -220,6 +220,7 @@ export component AppWindow inherits Window {
 
     in-out property <int> fan_slider_pct: 0;
     in-out property <bool> fan_is_auto: true;
+    in-out property <bool> fan_is_applying: false;
     in-out property <string> fan_slider_est_rpm_str: "~0 RPM";
     in-out property <string> fan_slider_est_watts_str: "0.0 W";
     in-out property <color> fan_slider_color: #00e676;
@@ -553,8 +554,8 @@ export component AppWindow inherits Window {
                         PreviewBubble {
                             main_text: root.fan_is_auto ? "🔄 BIOS Dynamic Auto Curve" : ("🌪️ Manual PWM: " + root.fan_slider_pct + "%");
                             sub_text: root.fan_is_auto ? ("Active: " + root.fan_speeds_str) : ("Target: " + root.fan_slider_est_rpm_str);
-                            badge_text: root.fan_is_auto ? (root.fan_watts_str + " Active") : (root.fan_slider_est_watts_str + " Target");
-                            accent_color: root.fan_slider_color;
+                            badge_text: root.fan_is_applying ? "⏳ Syncing EC..." : (root.fan_is_auto ? (root.fan_watts_str + " Active") : (root.fan_slider_est_watts_str + " Target"));
+                            accent_color: root.fan_is_applying ? #ffab00 : root.fan_slider_color;
                         }
 
                         // Interactive Fan Speed Slider (0% to 100%)
