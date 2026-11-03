@@ -3,9 +3,31 @@ use op_core::{
     DisplayController, FanController, GpuController, PcieController, PowerController,
     SensorController, TelemetryCollector,
 };
+use std::path::PathBuf;
 use std::process::Command;
 
-const PROJECT_DIR: &str = "/save_data/projects/op_llm_run";
+fn get_project_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("OP_PROJECT_DIR") {
+        return PathBuf::from(dir);
+    }
+    for candidate in [
+        "/save_data/01_PROJECTS/ai_agents/op_llm_run",
+        "/save_data/projects/op_llm_run",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.exists() {
+            return p;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            if parent.join("crates").exists() || parent.join("op.sh").exists() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    PathBuf::from(".")
+}
 
 #[derive(Parser)]
 #[command(name = "op")]
@@ -222,13 +244,15 @@ fn main() {
                 .status();
         }
         Some(Commands::Cli) => {
+            let proj_dir = get_project_dir();
             let _ = Command::new("bash")
-                .arg(format!("{}/agents/hermes-agent/run_hermes.sh", PROJECT_DIR))
+                .arg(proj_dir.join("agents/hermes-agent/run_hermes.sh"))
                 .status();
         }
         Some(Commands::Benchmark) => {
+            let proj_dir = get_project_dir();
             let _ = Command::new("python3")
-                .arg(format!("{}/benchmarks/benchmark_spark.py", PROJECT_DIR))
+                .arg(proj_dir.join("benchmarks/benchmark_spark.py"))
                 .status();
         }
         None => handle_telemetry(cli.json),

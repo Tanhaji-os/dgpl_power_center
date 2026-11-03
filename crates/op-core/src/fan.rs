@@ -52,24 +52,28 @@ impl FanStatus {
     }
 }
 
-const FAN_MODE_FILES: &[&str] = &[
-    "/run/user/1000/op-fan-mode",
-    "/tmp/op-fan-mode",
-];
+pub fn fan_mode_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let rt = crate::get_runtime_dir();
+    paths.push(rt.join("op-fan-mode"));
+    paths.push(PathBuf::from("/run/op-fan-mode"));
+    paths.push(PathBuf::from("/tmp/op-fan-mode"));
+    paths
+}
 
 pub struct FanController;
 
 impl FanController {
     /// Persist authoritative user fan target
     pub fn save_fan_mode(mode: &str) {
-        for path in FAN_MODE_FILES {
+        for path in fan_mode_paths() {
             let _ = fs::write(path, mode);
         }
     }
 
     /// Read authoritative user fan target
     pub fn get_saved_fan_mode() -> Option<String> {
-        for path in FAN_MODE_FILES {
+        for path in fan_mode_paths() {
             if let Ok(content) = fs::read_to_string(path) {
                 let trimmed = content.trim();
                 if !trimmed.is_empty() {
@@ -80,7 +84,7 @@ impl FanController {
         None
     }
 
-    /// Discovers the HP WMI hwmon directory path
+    /// Discovers the fan hwmon directory path (HP WMI or generic ACPI/hwmon)
     pub fn find_hwmon() -> Result<PathBuf, String> {
         // 1. Direct platform device path
         if let Ok(entries) = fs::read_dir("/sys/devices/platform/hp-wmi/hwmon") {
@@ -92,19 +96,17 @@ impl FanController {
             }
         }
 
-        // 2. Fallback: scan all hwmon class devices where name is "hp"
+        // 2. Generic fallback: scan all hwmon class devices where fan1_input exists
         if let Ok(entries) = fs::read_dir("/sys/class/hwmon") {
             for entry in entries.flatten() {
                 let p = entry.path();
-                if let Ok(name) = fs::read_to_string(p.join("name")) {
-                    if name.trim() == "hp" && p.join("fan1_input").exists() {
-                        return Ok(p);
-                    }
+                if p.join("fan1_input").exists() {
+                    return Ok(p);
                 }
             }
         }
 
-        Err("HP WMI hwmon sysfs nodes not found. Is patched hp-wmi module loaded?".to_string())
+        Err("No hardware fan controller or hwmon sysfs nodes found".to_string())
     }
 
     /// Read raw integer from sysfs file
@@ -190,7 +192,17 @@ impl FanController {
         }
 
         // 2. Initial cold start (cache empty): perform initial read and cache it
-        let initial = Self::read_hardware_status()?;
+        let initial = Self::read_hardware_status().unwrap_or_else(|_| FanStatus {
+            cpu_rpm: 0,
+            gpu_rpm: 0,
+            pwm1: 0,
+            pwm2: 0,
+            pwm1_enable: 2,
+            mode: "Auto (System)".to_string(),
+            platform_profile: "default".to_string(),
+            hwmon_path: "none".to_string(),
+            est_power_watts: 0.0,
+        });
         if let Ok(mut w) = CACHED_FAN_STATUS.write() {
             *w = Some((Instant::now(), initial.clone()));
         }

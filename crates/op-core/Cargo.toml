@@ -9,4 +9,5 @@ description = "High-performance Linux Hardware Abstraction Layer for CPU, GPU, D
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+libc = "0.2"
 

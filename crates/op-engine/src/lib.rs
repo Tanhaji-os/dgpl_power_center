@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use serde::{Deserialize, Serialize};
 
@@ -61,15 +61,17 @@ impl EngineOrchestrator {
 
     /// Start Spark llama-server container with CUDA acceleration
     pub fn start_spark(model_path_opt: Option<&str>) -> Result<String, String> {
-        let default_model = "/home/vikas/Desktop/Spark-X2.5-4B-Q4_K_M.gguf";
-        let model_path_str = model_path_opt.unwrap_or(default_model);
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let default_model = format!("{}/Desktop/Spark-X2.5-4B-Q4_K_M.gguf", home);
+        let model_path_str = model_path_opt.unwrap_or(&default_model);
         let model_path = Path::new(model_path_str);
 
         if !model_path.is_file() {
             return Err(format!("Model file not found at: {}", model_path.display()));
         }
 
-        let model_dir = model_path.parent().unwrap_or(Path::new("/home/vikas/Desktop"));
+        let fallback_dir = PathBuf::from(&home).join("Desktop");
+        let model_dir = model_path.parent().unwrap_or(&fallback_dir);
         let model_file = model_path.file_name().unwrap().to_string_lossy();
 
         // 1. Remove any existing spark container
@@ -180,15 +182,17 @@ impl EngineOrchestrator {
 
     /// Launch split hybrid mode (Spark 2GB + Ollama 2GB)
     pub fn start_hybrid(model_path_opt: Option<&str>) -> Result<String, String> {
-        let default_model = "/home/vikas/Desktop/Spark-X2.5-4B-Q4_K_M.gguf";
-        let model_path_str = model_path_opt.unwrap_or(default_model);
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let default_model = format!("{}/Desktop/Spark-X2.5-4B-Q4_K_M.gguf", home);
+        let model_path_str = model_path_opt.unwrap_or(&default_model);
         let model_path = Path::new(model_path_str);
 
         if !model_path.is_file() {
             return Err(format!("Model file not found at: {}", model_path.display()));
         }
 
-        let model_dir = model_path.parent().unwrap_or(Path::new("/home/vikas/Desktop"));
+        let fallback_dir = PathBuf::from(&home).join("Desktop");
+        let model_dir = model_path.parent().unwrap_or(&fallback_dir);
         let model_file = model_path.file_name().unwrap().to_string_lossy();
 
         let _ = Command::new("docker").args(["rm", "-f", "spark-cuda-server"]).output();

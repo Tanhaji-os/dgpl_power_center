@@ -3,11 +3,16 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const PCIE_POLICY_DIR: &str = "/run/user/1000";
-pub const PERM_PCIE_POLICY_DIR: &str = "/home/vikas/.config/op/policies";
+pub fn pcie_policy_dir() -> PathBuf {
+    crate::get_runtime_dir()
+}
+
+pub fn perm_pcie_policy_dir() -> PathBuf {
+    crate::get_config_dir().join("policies")
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcieDeviceStatus {
@@ -28,14 +33,14 @@ impl PcieController {
     // Policy Persistence Helpers (2-Tier: tmpfs + ~/.config/op)
     // ==========================================
     pub fn read_policy(name: &str, default_val: &str) -> String {
-        let runtime_path = format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name);
+        let runtime_path = pcie_policy_dir().join(format!("op-policy-pcie-{}", name));
         if let Ok(s) = fs::read_to_string(&runtime_path) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 return trimmed.to_string();
             }
         }
-        let perm_path = format!("{}/op-policy-pcie-{}", PERM_PCIE_POLICY_DIR, name);
+        let perm_path = perm_pcie_policy_dir().join(format!("op-policy-pcie-{}", name));
         if let Ok(s) = fs::read_to_string(&perm_path) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
@@ -46,11 +51,13 @@ impl PcieController {
     }
 
     pub fn write_policy(name: &str, val: &str) {
-        let _ = fs::create_dir_all(PCIE_POLICY_DIR);
-        let _ = fs::write(format!("{}/op-policy-pcie-{}", PCIE_POLICY_DIR, name), val);
+        let rt = pcie_policy_dir();
+        let _ = fs::create_dir_all(&rt);
+        let _ = fs::write(rt.join(format!("op-policy-pcie-{}", name)), val);
 
-        let _ = fs::create_dir_all(PERM_PCIE_POLICY_DIR);
-        let _ = fs::write(format!("{}/op-policy-pcie-{}", PERM_PCIE_POLICY_DIR, name), val);
+        let perm = perm_pcie_policy_dir();
+        let _ = fs::create_dir_all(&perm);
+        let _ = fs::write(perm.join(format!("op-policy-pcie-{}", name)), val);
     }
 
     pub fn enforce_saved_policies() -> Result<(), String> {

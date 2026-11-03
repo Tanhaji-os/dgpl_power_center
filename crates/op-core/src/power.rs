@@ -25,11 +25,23 @@ pub const DIAL_CONFIGS: [DialConfig; 10] = [
     DialConfig { level: 10, name: "AC Max Unleashed", freq_khz: 4550000, epp: "performance", display_hz: "60", est_watts: "45W+" },
 ];
 
-pub const POWER_POLICY_FILES: &[&str] = &[
-    "/run/user/1000/op-power-policy",
-    "/tmp/op-power-policy",
-    "/run/op-power-policy",
-];
+pub fn power_policy_paths() -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    let rt = crate::get_runtime_dir();
+    paths.push(rt.join("op-power-policy"));
+    paths.push(std::path::PathBuf::from("/run/op-power-policy"));
+    paths.push(std::path::PathBuf::from("/tmp/op-power-policy"));
+    paths
+}
+
+pub fn power_mode_paths() -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    let rt = crate::get_runtime_dir();
+    paths.push(rt.join("op-power-mode"));
+    paths.push(std::path::PathBuf::from("/run/op-power-mode"));
+    paths.push(std::path::PathBuf::from("/tmp/op-power-mode"));
+    paths
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PowerStatus {
@@ -129,14 +141,16 @@ impl PowerStatus {
 pub struct PowerController;
 
 impl PowerController {
-    /// Read AC adapter online status with multi-supply fallback
+    /// Read AC adapter online status with multi-supply fallback and desktop/VM detection
     pub fn is_ac_online() -> bool {
         let ps_dir = Path::new("/sys/class/power_supply");
         if let Ok(entries) = fs::read_dir(ps_dir) {
+            let mut found_any = false;
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name_str = name.to_string_lossy();
                 if name_str.starts_with("AC") || name_str.starts_with("ADP") {
+                    found_any = true;
                     if let Ok(val) = fs::read_to_string(entry.path().join("online")) {
                         if val.trim() == "1" {
                             return true;
@@ -144,6 +158,12 @@ impl PowerController {
                     }
                 }
             }
+            if !found_any && Self::find_battery_dir().is_none() {
+                // Desktop or VM without battery power supplies is always plugged in
+                return true;
+            }
+        } else {
+            return true;
         }
         false
     }
@@ -243,18 +263,14 @@ impl PowerController {
     /// Determine power dial level from authoritative persisted state with hardware fallback
     pub fn detect_current_dial_level() -> Option<u8> {
         // 1. Authoritative check: read persisted user commanded level
-        let persisted_level = [
-            "/run/user/1000/op-power-mode",
-            "/tmp/op-power-mode",
-            "/run/op-power-mode",
-        ]
-        .iter()
-        .find_map(|p| {
-            fs::read_to_string(p)
-                .ok()
-                .and_then(|s| s.trim().parse::<u8>().ok())
-                .filter(|&l| (1..=10).contains(&l))
-        });
+        let persisted_level = power_mode_paths()
+            .iter()
+            .find_map(|p| {
+                fs::read_to_string(p)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .filter(|&l| (1..=10).contains(&l))
+            });
 
         if let Some(lvl) = persisted_level {
             return Some(lvl);
@@ -355,8 +371,8 @@ impl PowerController {
 
     /// Read active power dial policy ("auto" or "manual")
     pub fn get_power_policy() -> String {
-        for path in POWER_POLICY_FILES {
-            if let Ok(content) = fs::read_to_string(path) {
+        for path in power_policy_paths() {
+            if let Ok(content) = fs::read_to_string(&path) {
                 let trimmed = content.trim();
                 if trimmed == "auto" || trimmed == "manual" {
                     return trimmed.to_string();
@@ -370,8 +386,8 @@ impl PowerController {
     /// In "auto" policy: Level 10 on AC, Level 1 on Battery.
     pub fn set_power_policy(policy: &str) -> Result<(), String> {
         let p = if policy == "auto" { "auto" } else { "manual" };
-        for path in POWER_POLICY_FILES {
-            let _ = fs::write(path, p);
+        for path in power_policy_paths() {
+            let _ = fs::write(&path, p);
         }
 
         if p == "auto" {
@@ -410,9 +426,9 @@ impl PowerController {
         }
 
         // Persist mode to user runtime dir and /tmp for synchronization
-        let _ = fs::write("/run/user/1000/op-power-mode", level.to_string());
-        let _ = fs::write("/tmp/op-power-mode", level.to_string());
-        let _ = fs::write("/run/op-power-mode", level.to_string());
+        for p in power_mode_paths() {
+            let _ = fs::write(p, level.to_string());
+        }
 
         // Synchronize sensors and PCIe slot states with power status
         let is_ac = Self::is_ac_online();
@@ -425,8 +441,8 @@ impl PowerController {
     /// Set power dial level (1–10) across all CPU policies; implicitly locks policy to manual
     pub fn set_dial(level: u8) -> Result<(), String> {
         // Explicit dial level selection locks policy to manual
-        for path in POWER_POLICY_FILES {
-            let _ = fs::write(path, "manual");
+        for path in power_policy_paths() {
+            let _ = fs::write(&path, "manual");
         }
         Self::apply_dial_hardware(level)
     }

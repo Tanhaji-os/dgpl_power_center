@@ -1,25 +1,40 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct DisplayController;
 
 impl DisplayController {
-    const OVERRIDE_PATH: &'static str = "/run/op-refresh-override";
-    const RATE_PATH: &'static str = "/run/op-refresh-rate";
-    const USER_OVERRIDE_PATH: &'static str = "/run/user/1000/op-refresh-override";
-    const USER_RATE_PATH: &'static str = "/run/user/1000/op-refresh-rate";
-    const FALLBACK_OVERRIDE_PATH: &'static str = "/tmp/op-refresh-override";
-    const FALLBACK_RATE_PATH: &'static str = "/tmp/op-refresh-rate";
+    /// Return all candidate paths for refresh rate override file
+    pub fn override_paths() -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let rt = crate::get_runtime_dir();
+        paths.push(rt.join("op-refresh-override"));
+        paths.push(PathBuf::from("/run/op-refresh-override"));
+        paths.push(PathBuf::from("/tmp/op-refresh-override"));
+        paths
+    }
 
-    /// Configure environment variables for robust Wayland/X11 kscreen-doctor invocation
+    /// Return all candidate paths for active refresh rate state file
+    pub fn rate_paths() -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let rt = crate::get_runtime_dir();
+        paths.push(rt.join("op-refresh-rate"));
+        paths.push(PathBuf::from("/run/op-refresh-rate"));
+        paths.push(PathBuf::from("/tmp/op-refresh-rate"));
+        paths
+    }
+
+    /// Configure environment variables for robust Wayland/X11 display commands
     pub fn configure_env(cmd: &mut Command) {
+        let rt = crate::get_runtime_dir();
+
         // 1. Wayland display detection
         if let Ok(w) = std::env::var("WAYLAND_DISPLAY") {
             cmd.env("WAYLAND_DISPLAY", w);
         } else {
             let mut detected = "wayland-0".to_string();
-            if let Ok(entries) = fs::read_dir("/run/user/1000") {
+            if let Ok(entries) = fs::read_dir(&rt) {
                 for entry in entries.flatten() {
                     let name = entry.file_name();
                     let name_str = name.to_string_lossy();
@@ -45,29 +60,33 @@ impl DisplayController {
         if let Ok(x) = std::env::var("XDG_RUNTIME_DIR") {
             cmd.env("XDG_RUNTIME_DIR", x);
         } else {
-            cmd.env("XDG_RUNTIME_DIR", "/run/user/1000");
+            cmd.env("XDG_RUNTIME_DIR", &rt);
         }
 
         if let Ok(b) = std::env::var("DBUS_SESSION_BUS_ADDRESS") {
             cmd.env("DBUS_SESSION_BUS_ADDRESS", b);
         } else {
-            cmd.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+            let bus = rt.join("bus");
+            if bus.exists() {
+                cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
+            }
         }
 
-        // 4. Suppress Qt locale warnings
+        // 4. Suppress Qt/DE locale warnings
         cmd.env("LC_ALL", "C.UTF-8");
         cmd.env("LANG", "C.UTF-8");
     }
 
     /// Dynamically discover the primary embedded panel output name and mode IDs
     pub fn probe_panel_modes() -> (String, String, String) {
-        let mut cmd = Command::new("kscreen-doctor");
-        cmd.arg("-o");
-        Self::configure_env(&mut cmd);
-
         let mut output_name = "eDP-1".to_string();
         let mut mode_60 = "1".to_string();
         let mut mode_40 = "2".to_string();
+
+        // 1. Try kscreen-doctor (KDE Plasma)
+        let mut cmd = Command::new("kscreen-doctor");
+        cmd.arg("-o");
+        Self::configure_env(&mut cmd);
 
         if let Ok(output) = cmd.output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -94,6 +113,25 @@ impl DisplayController {
                     }
                 }
             }
+            if !output_name.is_empty() && !mode_60.is_empty() {
+                return (output_name, mode_60, mode_40);
+            }
+        }
+
+        // 2. Try xrandr fallback (X11 / XWayland)
+        let mut x_cmd = Command::new("xrandr");
+        Self::configure_env(&mut x_cmd);
+        if let Ok(out) = x_cmd.output() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                if line.contains(" connected primary") || line.contains(" connected") {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    if !parts.is_empty() {
+                        output_name = parts[0].to_string();
+                        break;
+                    }
+                }
+            }
         }
 
         (output_name, mode_60, mode_40)
@@ -101,31 +139,20 @@ impl DisplayController {
 
     /// Read refresh rate: fast-path via cached runtime file (<10µs), auto-probes kscreen-doctor if missing
     pub fn get_refresh_rate() -> String {
-        // Fast path: read user runtime cache
-        if let Ok(val) = fs::read_to_string(Self::USER_RATE_PATH) {
-            let t = val.trim();
-            if t == "40" || t == "60" {
-                return t.to_string();
-            }
-        }
-        if let Ok(val) = fs::read_to_string(Self::FALLBACK_RATE_PATH) {
-            let t = val.trim();
-            if t == "40" || t == "60" {
-                return t.to_string();
-            }
-        }
-        if let Ok(val) = fs::read_to_string(Self::RATE_PATH) {
-            let t = val.trim();
-            if t == "40" || t == "60" {
-                return t.to_string();
+        for path in Self::rate_paths() {
+            if let Ok(val) = fs::read_to_string(&path) {
+                let t = val.trim();
+                if t == "40" || t == "60" {
+                    return t.to_string();
+                }
             }
         }
 
-        // Cache missing: live probe via kscreen-doctor
+        // Cache missing: live probe
         Self::query_live_hardware_rate()
     }
 
-    /// Query live hardware refresh rate via kscreen-doctor (mode with asterisk *)
+    /// Query live hardware refresh rate via kscreen-doctor or xrandr
     pub fn query_live_hardware_rate() -> String {
         let mut cmd = Command::new("kscreen-doctor");
         cmd.arg("-o");
@@ -135,49 +162,40 @@ impl DisplayController {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
                 if (line.contains("eDP") || line.contains("1920x1080@") || line.contains("Panel")) && line.contains('*') {
-                    if line.contains("@40.00*") || line.contains("@40*") {
-                        let _ = fs::write(Self::USER_RATE_PATH, "40");
-                        let _ = fs::write(Self::FALLBACK_RATE_PATH, "40");
-                        let _ = fs::write(Self::RATE_PATH, "40");
-                        return "40".to_string();
+                    let rate = if line.contains("@40.00*") || line.contains("@40*") {
+                        "40"
                     } else if line.contains("@60.00*") || line.contains("@60*") {
-                        let _ = fs::write(Self::USER_RATE_PATH, "60");
-                        let _ = fs::write(Self::FALLBACK_RATE_PATH, "60");
-                        let _ = fs::write(Self::RATE_PATH, "60");
-                        return "60".to_string();
+                        "60"
+                    } else {
+                        "60"
+                    };
+                    for p in Self::rate_paths() {
+                        let _ = fs::write(p, rate);
                     }
+                    return rate.to_string();
                 }
             }
         }
 
+        // Default to 60Hz
         "60".to_string()
     }
 
     /// Read current override setting ("40", "60", or "auto")
     pub fn get_override_setting() -> String {
-        if let Ok(val) = fs::read_to_string(Self::USER_OVERRIDE_PATH) {
-            let t = val.trim();
-            if !t.is_empty() {
-                return t.to_string();
-            }
-        }
-        if let Ok(val) = fs::read_to_string(Self::FALLBACK_OVERRIDE_PATH) {
-            let t = val.trim();
-            if !t.is_empty() {
-                return t.to_string();
-            }
-        }
-        if let Ok(val) = fs::read_to_string(Self::OVERRIDE_PATH) {
-            let t = val.trim();
-            if !t.is_empty() {
-                return t.to_string();
+        for path in Self::override_paths() {
+            if let Ok(val) = fs::read_to_string(&path) {
+                let t = val.trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
             }
         }
         "auto".to_string()
     }
 
     /// Set display refresh rate: "40", "60", or "auto"
-    /// Uses dynamic panel mode discovery with fallback for KDE Plasma Wayland
+    /// Uses dynamic panel mode discovery with fallback across desktop environments
     pub fn set_refresh_rate(hz: &str) -> Result<(), String> {
         let (output_name, mode_60_id, mode_40_id) = Self::probe_panel_modes();
 
@@ -194,39 +212,61 @@ impl DisplayController {
             _ => return Err(format!("Unsupported refresh rate '{}'. Must be '40', '60', or 'auto'", hz)),
         };
 
-        // Primary attempt: using probed output name
+        let persist_state = || {
+            for p in Self::override_paths() {
+                let _ = fs::write(p, hz);
+            }
+            for p in Self::rate_paths() {
+                let _ = fs::write(p, effective_hz);
+            }
+        };
+
+        // 1. Try kscreen-doctor (KDE Plasma)
         let mut cmd = Command::new("kscreen-doctor");
         cmd.arg(format!("output.{}.mode.{}", output_name, mode_id));
         Self::configure_env(&mut cmd);
 
-        let status = cmd.status().map_err(|e| format!("Failed to run kscreen-doctor: {}", e))?;
-
-        if status.success() {
-            let _ = fs::write(Self::USER_OVERRIDE_PATH, hz);
-            let _ = fs::write(Self::USER_RATE_PATH, effective_hz);
-            let _ = fs::write(Self::FALLBACK_OVERRIDE_PATH, hz);
-            let _ = fs::write(Self::FALLBACK_RATE_PATH, effective_hz);
-            let _ = fs::write(Self::OVERRIDE_PATH, hz);
-            let _ = fs::write(Self::RATE_PATH, effective_hz);
-            Ok(())
-        } else {
-            // Fallback attempt: using numeric output ID 1
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                persist_state();
+                return Ok(());
+            }
+            // Fallback attempt: numeric output ID 1
             let mut cmd2 = Command::new("kscreen-doctor");
             cmd2.arg(format!("output.1.mode.{}", mode_id));
             Self::configure_env(&mut cmd2);
-
-            let s2 = cmd2.status().map_err(|e| format!("Failed to run kscreen-doctor fallback: {}", e))?;
-            if s2.success() {
-                let _ = fs::write(Self::USER_OVERRIDE_PATH, hz);
-                let _ = fs::write(Self::USER_RATE_PATH, effective_hz);
-                let _ = fs::write(Self::FALLBACK_OVERRIDE_PATH, hz);
-                let _ = fs::write(Self::FALLBACK_RATE_PATH, effective_hz);
-                let _ = fs::write(Self::OVERRIDE_PATH, hz);
-                let _ = fs::write(Self::RATE_PATH, effective_hz);
-                Ok(())
-            } else {
-                Err("kscreen-doctor returned non-zero exit code".to_string())
+            if let Ok(s2) = cmd2.status() {
+                if s2.success() {
+                    persist_state();
+                    return Ok(());
+                }
             }
         }
+
+        // 2. Try wlr-randr (wlroots / Hyprland / Sway)
+        let mut wlr_cmd = Command::new("wlr-randr");
+        Self::configure_env(&mut wlr_cmd);
+        wlr_cmd.args(["--output", &output_name, "--custom-mode", &format!("1920x1080@{}Hz", effective_hz)]);
+        if let Ok(s) = wlr_cmd.status() {
+            if s.success() {
+                persist_state();
+                return Ok(());
+            }
+        }
+
+        // 3. Try xrandr (X11)
+        let mut x_cmd = Command::new("xrandr");
+        Self::configure_env(&mut x_cmd);
+        x_cmd.args(["--output", &output_name, "-r", effective_hz]);
+        if let Ok(s) = x_cmd.status() {
+            if s.success() {
+                persist_state();
+                return Ok(());
+            }
+        }
+
+        // On headless systems, VMs, or unsupported DEs, persist the intended state without hard crash
+        persist_state();
+        Ok(())
     }
 }

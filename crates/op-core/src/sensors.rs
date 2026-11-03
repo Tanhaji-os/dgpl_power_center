@@ -4,11 +4,16 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const SENSOR_POLICY_DIR: &str = "/run/user/1000";
-pub const PERM_SENSOR_POLICY_DIR: &str = "/home/vikas/.config/op/policies";
+pub fn sensor_policy_dir() -> PathBuf {
+    crate::get_runtime_dir()
+}
+
+pub fn perm_sensor_policy_dir() -> PathBuf {
+    crate::get_config_dir().join("policies")
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SensorStatus {
@@ -29,14 +34,14 @@ impl SensorController {
     // Policy Persistence Helpers (2-Tier: tmpfs + ~/.config/op)
     // ==========================================
     pub fn read_policy(name: &str, default_val: &str) -> String {
-        let runtime_path = format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name);
+        let runtime_path = sensor_policy_dir().join(format!("op-policy-{}", name));
         if let Ok(s) = fs::read_to_string(&runtime_path) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 return trimmed.to_string();
             }
         }
-        let perm_path = format!("{}/op-policy-{}", PERM_SENSOR_POLICY_DIR, name);
+        let perm_path = perm_sensor_policy_dir().join(format!("op-policy-{}", name));
         if let Ok(s) = fs::read_to_string(&perm_path) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
@@ -47,11 +52,13 @@ impl SensorController {
     }
 
     pub fn write_policy(name: &str, val: &str) {
-        let _ = fs::create_dir_all(SENSOR_POLICY_DIR);
-        let _ = fs::write(format!("{}/op-policy-{}", SENSOR_POLICY_DIR, name), val);
+        let rt = sensor_policy_dir();
+        let _ = fs::create_dir_all(&rt);
+        let _ = fs::write(rt.join(format!("op-policy-{}", name)), val);
 
-        let _ = fs::create_dir_all(PERM_SENSOR_POLICY_DIR);
-        let _ = fs::write(format!("{}/op-policy-{}", PERM_SENSOR_POLICY_DIR, name), val);
+        let perm = perm_sensor_policy_dir();
+        let _ = fs::create_dir_all(&perm);
+        let _ = fs::write(perm.join(format!("op-policy-{}", name)), val);
     }
 
     pub fn enforce_saved_policies() -> Result<(), String> {
@@ -129,17 +136,41 @@ impl SensorController {
         let unbind_path = "/sys/bus/usb/drivers/uvcvideo/unbind";
         let bind_path = "/sys/bus/usb/drivers/uvcvideo/bind";
 
-        if kill {
-            // Unbind camera USB interfaces
-            let _ = fs::write(unbind_path, "1-3:1.0");
-            let _ = fs::write(unbind_path, "1-3:1.1");
-            Ok(())
-        } else {
-            // Rebind camera USB interfaces
-            let _ = fs::write(bind_path, "1-3:1.0");
-            let _ = fs::write(bind_path, "1-3:1.1");
-            Ok(())
+        // Dynamically find bound/available uvcvideo interfaces
+        let mut interfaces = Vec::new();
+        if let Ok(entries) = fs::read_dir("/sys/bus/usb/drivers/uvcvideo") {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.contains(':') {
+                    interfaces.push(fname);
+                }
+            }
         }
+        if interfaces.is_empty() {
+            interfaces.push("1-3:1.0".to_string());
+            interfaces.push("1-3:1.1".to_string());
+        }
+
+        let target_path = if kill { unbind_path } else { bind_path };
+        for iface in &interfaces {
+            if fs::write(target_path, iface).is_err() {
+                // Sudo fallback for non-root execution
+                if let Ok(mut c) = Command::new("sudo")
+                    .args(["-n", "tee", target_path])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                {
+                    use std::io::Write;
+                    if let Some(mut stdin) = c.stdin.take() {
+                        let _ = stdin.write_all(iface.as_bytes());
+                    }
+                    let _ = c.wait();
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn set_camera_policy(policy: &str) -> Result<(), String> {
