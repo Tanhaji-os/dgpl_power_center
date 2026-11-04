@@ -186,6 +186,25 @@ impl SensorController {
                 }
             }
         }
+
+        // If unkilling/re-enabling and /dev/video0 is still missing, recover via uvcvideo module reload
+        if !kill && !Path::new("/dev/video0").exists() {
+            let _ = Command::new("sudo")
+                .args(["-n", "modprobe", "-r", "uvcvideo"])
+                .status();
+            let _ = Command::new("sudo")
+                .args(["-n", "modprobe", "uvcvideo"])
+                .status();
+            // Wait for udev to instantiate /dev/video* with dynamic settlement polling (up to 2000ms max)
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_millis(2000) {
+                if Path::new("/dev/video0").exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+
         Ok(())
     }
 
