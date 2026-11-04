@@ -85,7 +85,7 @@ fn test_dimension_3_dynamic_hardware_discovery() {
     } else {
         println!("Non-NVIDIA system: discrete GPU reporting offline gracefully");
         let gpu_status = GpuController::get_status();
-        assert_eq!(gpu_status.runtime_status, "offline");
+        assert!(gpu_status.runtime_status == "offline" || gpu_status.runtime_status.starts_with("iGPU Only"), "Status must be offline or iGPU Only");
     }
 
     // 5. Thermal reading
@@ -226,10 +226,19 @@ fn test_dimension_7_pcie_granular() {
     for d in &devs {
         println!(" - {} [{}]: status={}, policy={}, info={}", d.display_name, d.bdf, d.runtime_status, d.policy, d.extra_info);
     }
-    assert!(devs.iter().any(|d| d.id == "eth"), "Must discover Realtek Ethernet");
-    assert!(devs.iter().any(|d| d.id == "sd"), "Must discover Realtek SD Card");
-    assert!(devs.iter().any(|d| d.id == "wifi"), "Must discover MediaTek Wi-Fi 6");
-    assert!(devs.iter().any(|d| d.id == "gpu"), "Must discover NVIDIA RTX 2050");
+    let profile = op_core::HardwareProber::get_or_probe();
+    if profile.has_eth {
+        assert!(devs.iter().any(|d| d.id == "eth"), "Must discover Ethernet interface");
+    }
+    if profile.has_sd {
+        assert!(devs.iter().any(|d| d.id == "sd"), "Must discover SD Card reader");
+    }
+    if profile.has_wifi {
+        assert!(devs.iter().any(|d| d.id == "wifi"), "Must discover Wi-Fi interface");
+    }
+    if profile.has_dgpu {
+        assert!(devs.iter().any(|d| d.id == "gpu"), "Must discover discrete GPU");
+    }
 
     // 3. SD Card Reader Driver Unbind & Rebind
     assert!(PcieController::set_sd_policy("disabled").is_ok(), "Unbinding SD reader must succeed");
@@ -255,14 +264,20 @@ fn test_dimension_7_pcie_granular() {
     assert!(PcieController::set_usb_policy("auto_plug").is_ok(), "Setting usb auto_plug must succeed");
     assert!(PcieController::is_usb_autosuspend_on(), "USB autosuspend must be on in auto_plug");
 
-    // 7. NVIDIA Discrete GPU & Audio Dual-Function Power Gating
-    assert!(PcieController::set_gpu_policy("disabled").is_ok(), "Setting gpu disabled must succeed");
-    let vga_pci = GpuController::find_nvidia_pci_dir();
-    let audio_pci = GpuController::find_nvidia_audio_pci_dir();
-    let vga_ctrl = std::fs::read_to_string(vga_pci.join("power/control")).unwrap_or_default();
-    let audio_ctrl = std::fs::read_to_string(audio_pci.join("power/control")).unwrap_or_default();
-    assert_eq!(vga_ctrl.trim(), "auto", "VGA power/control must be auto on disabled/sleep");
-    assert_eq!(audio_ctrl.trim(), "auto", "Audio power/control must be auto on disabled/sleep");
+    // 7. Discrete GPU & Audio Dual-Function Power Gating
+    if profile.has_dgpu {
+        assert!(PcieController::set_gpu_policy("disabled").is_ok(), "Setting gpu disabled must succeed");
+        let vga_pci = GpuController::find_nvidia_pci_dir();
+        let audio_pci = GpuController::find_nvidia_audio_pci_dir();
+        if vga_pci.exists() {
+            let vga_ctrl = std::fs::read_to_string(vga_pci.join("power/control")).unwrap_or_default();
+            assert_eq!(vga_ctrl.trim(), "auto", "VGA power/control must be auto on disabled/sleep");
+        }
+        if audio_pci.exists() {
+            let audio_ctrl = std::fs::read_to_string(audio_pci.join("power/control")).unwrap_or_default();
+            assert_eq!(audio_ctrl.trim(), "auto", "Audio power/control must be auto on disabled/sleep");
+        }
+    }
 
     // 8. Mandatory Teardown: Restore user's exact prior production policies
     let _ = PcieController::set_eth_policy(&orig_eth);

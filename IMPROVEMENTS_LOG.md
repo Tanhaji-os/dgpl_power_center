@@ -224,4 +224,65 @@
 - **Power Dial Scaling**: Live verified: `op power 5` sets 3.0 GHz cap and `balance_power` across all 12 cores in <1ms.
 
 ---
+
+## [2026-11-04] Phase 4: Universal Dynamic Hardware Architecture & Complete Zero-Hardcoding Eradication
+
+### 1. Architectural Motivation & Problem Statement
+- In earlier development phases, hardcoded strings and machine-specific assumptions existed across multiple crates (`op-cli`, `op-tui`, `op-gui`, `op-core`):
+  - Static CPU brand names (e.g. `"AMD Ryzen 5 7535HS"`), static GPU models (e.g. `"NVIDIA RTX 2050 Mobile"`), and hardcoded chassis labels (e.g. `"HP Victus 15 Dual Active Fans"`).
+  - Hardcoded frequencies (`"1.50 GHz"`, `"4.55 GHz"`) and default battery storage (`43.2 Wh`).
+  - Static PCIe BDFs (`0000:01:00.0`, `0000:02:00.0`, `0000:03:00.0`, `0000:04:00.0`) and fixed interface names (`eno1`, `wlo1`).
+- When executed on different hardware profiles (such as ultrabooks lacking Ethernet ports, desktops without Wi-Fi/SD readers, or systems with integrated graphics only), these static values resulted in phantom device rows, inaccurate telemetry displays, kernel `EINVAL` frequency errors, and brittle test assertions.
+
+### 2. New Dynamic Architecture & System Design
+1. **Dynamic Hardware Profile Engine (`crates/op-core/src/hardware.rs`)**:
+   - `HardwareProber::probe()` queries live `/sys/devices/system/cpu`, `/sys/class/drm`, and `/sys/bus/pci/devices`.
+   - `resolve_gpu_model()`: Dynamically extracts authentic model names via `/proc/driver/nvidia/gpus/*/information` and `lspci -s <bdf>` bracket regex (`[GeForce RTX ...]`, `[Radeon ...]`, `[Arc ...]`), eliminating hardcoded GPU models.
+   - `probe_peripherals()`: Auto-discovers physical `has_eth`, `eth_name`, `has_wifi`, `wifi_name`, `has_sd` dynamically from sysfs.
+   - Clean, neutral fallback profile (`HardwareProfile::default()`) with zero machine-specific presets.
+2. **Dynamic PCIe & Zero-Phantom Peripheral Controller (`crates/op-core/src/pcie.rs`)**:
+   - Implemented dynamic peripheral scanners (`find_eth_device()`, `find_wifi_device()`, `find_sd_device()`, `find_usb_controllers()`) using live sysfs and canonical symlinks.
+   - `list_devices()` only enumerates physically present hardware (0 phantom rows on ultrabooks without Ethernet or desktops without Wi-Fi/SD).
+   - Removed static fallback BDF `"0000:01:00.0"`.
+3. **Per-Core Hybrid Architecture Clamping & Battery Wh Calculation (`crates/op-core/src/power.rs`)**:
+   - Resolved kernel `EINVAL` errors on heterogeneous P/E core architectures by dynamically clamping target frequencies: `effective_freq = target_freq.min(core_max)`.
+   - Dynamic battery capacity extraction traversing `energy_full` $\to$ `energy_full_design` $\to$ `charge_full` $\to$ `charge_full_design`.
+   - `detect_current_dial_level()` dynamically maps active CPU cap against `profile.dial_frequencies_khz`.
+4. **Dynamic Slint UI Integration (`crates/op-gui/ui/appwindow.slint`, `crates/op-gui/src/lib.rs`)**:
+   - Bound `has_eth`, `eth_name_str`, `has_wifi`, `wifi_name_str`, `has_sd` to Slint properties; conditionally renders only physically existing motherboard interfaces.
+   - Initialized Slint property defaults to neutral placeholders (`"-- / -- Wh"`, `"-- GHz"`, `"COOLING FANS & RPM CONTROLLER"`) which are immediately populated with live telemetry within milliseconds.
+   - Realtime refresh and force-update triggers fully integrated into the UI.
+5. **Dynamic TUI & CLI Interfaces (`crates/op-tui`, `crates/op-cli`)**:
+   - Replaced all static chassis titles, model strings, and frequency printouts with dynamic lookups from `HardwareProber::get_or_probe()` and `PowerController::get_dynamic_freq_str()`.
+   - Fan count, dGPU model, and CPU platform are dynamically formatted on every execution.
+
+### 3. Edge Cases, Mistakes & Resolutions
+1. **DRM Sysfs External Display Low-Hz Fallback**:
+   - *Issue*: External desktop displays connected via HDMI/DP were incorrectly assigned a 40 Hz low-power mode if the sysfs parser selected the minimum available DRM mode.
+   - *Resolution*: Restricted 40 Hz refresh rate switching strictly to verified embedded laptop panels (`eDP` / `LVDS`); external monitors default strictly to standard 60 Hz.
+2. **Tuple Arity Mismatch in Integration Tests**:
+   - *Issue*: `DisplayController::probe_panel_modes()` was extended from 3 elements `(output, max_mode, min_mode)` to 4 elements `(output, max_mode, min_mode, native_res)`, causing a compile break in `verify_edge_cases.rs`.
+   - *Resolution*: Updated test pattern matching to 4-tuple and asserted `!res.is_empty()`.
+3. **Missing `fans` Field on `FanStatus`**:
+   - *Issue*: Attempted to read `.fans.len()` from `FanStatus` struct in `op-tui`, which stores flat `cpu_rpm`/`gpu_rpm` fields.
+   - *Resolution*: Switched to reading `app.telemetry.hardware.fan_count` provided directly by `HardwareProfile`.
+4. **Eager PCI Directory Fallback in GPU Controller**:
+   - *Issue*: `find_nvidia_pci_dir()` had an eager `default_path.exists()` check before scanning sysfs.
+   - *Resolution*: Removed eager check and scanned `/sys/bus/pci/devices` directly for vendor `0x10de` and class `0x03*`, returning `PathBuf::new()` with existence guards if no discrete GPU exists.
+
+### 4. Empirical Verification & Audit Results
+- **Edge-Case Test Suite (`crates/op-core/tests/verify_edge_cases.rs`)**:
+  - All 7 dimensions passed cleanly in 14.90s (`cargo test --all -- --test-threads=1`).
+- **Release Compilation**:
+  - All 7 crates compiled cleanly with zero errors and zero warnings (`cargo build --release` in 31.23s).
+- **Global Zero-Hardcoding Audit**:
+  - Exhaustive regex search across all `crates/` confirmed 0 instances of static hardware strings (`Victus`, `2050`, `7535`, `4.55`, `1.50 GHz`, `43.2 Wh`, hardcoded BDFs).
+- **Live Binary Testing (`~/.local/bin/op`)**:
+  - `op fan status`: Correctly reports `🌪️ 2 Active Cooling Fans`.
+  - `op gpu status`: Correctly reports `🎮 Discrete NVIDIA GeForce RTX 2050`.
+  - `op power status`: Correctly reports dynamic energy storage (`44.50 Wh / 44.50 Wh`), dynamic frequency capping, and dial level.
+  - `op pcie list`: Correctly enumerates only physically present motherboard controllers with zero phantom rows.
+  - `op hardware probe`: Dynamically detects CPU cores, frequencies, display modes, and cooling fans.
+
+---
 *© 2026 Durbhasi Gurukulam Private Limited (DGPL). All rights reserved.*

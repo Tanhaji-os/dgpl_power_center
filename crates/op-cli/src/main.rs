@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use op_core::{
-    DisplayController, FanController, GpuController, PcieController, PowerController,
+    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
     SensorController, TelemetryCollector,
 };
 use std::path::PathBuf;
@@ -43,7 +43,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Fan speed & thermal curve management (HP Victus Dual Fans)
+    /// Fan speed & thermal curve management
     Fan {
         /// Mode or percentage: 'status', 'auto', 'silent', 'max', or '0..100'
         action: Option<String>,
@@ -279,7 +279,13 @@ fn handle_fan(action: Option<String>, value: Option<u8>, json: bool) {
                     if json {
                         println!("{}", serde_json::to_string_pretty(&st).unwrap());
                     } else {
-                        println!("🌪️  HP Victus 15 Dual Active Fans");
+                        let hw = HardwareProber::get_or_probe();
+                        let fan_title = if hw.fan_count > 0 {
+                            format!("🌪️  {} Active Cooling Fans", hw.fan_count)
+                        } else {
+                            "🌪️  Active Cooling Fans".to_string()
+                        };
+                        println!("{}", fan_title);
                         println!("├── CPU Fan Speed : {} RPM", st.cpu_rpm);
                         println!("├── GPU Fan Speed : {} RPM", st.gpu_rpm);
                         println!("├── Fan Power Draw: {:.1} W", st.est_power_watts);
@@ -385,11 +391,13 @@ fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
         }
         "ac" => {
             let _ = PowerController::set_dial(10);
-            println!("⚡ Engaged Level 10 (AC Max Unleashed - 4.55 GHz, Performance)");
+            let freq_str = PowerController::get_dynamic_freq_str(10);
+            println!("⚡ Engaged Level 10 (AC Max Unleashed - {}, Performance)", freq_str);
         }
         "bat" => {
             let _ = PowerController::set_dial(6);
-            println!("⚡ Engaged Level 6 (Performance Light - 3.3 GHz, Balanced)");
+            let freq_str = PowerController::get_dynamic_freq_str(6);
+            println!("⚡ Engaged Level 6 (Performance Light - {}, Balanced)", freq_str);
         }
         "auto" => {
             let lvl = if PowerController::is_ac_online() { 10 } else { 5 };
@@ -398,7 +406,8 @@ fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
         }
         "ultra" => {
             let _ = PowerController::set_dial(1);
-            println!("⚡ Engaged Level 1 (Ultra-Eco - 1.5 GHz, <3.0W target)");
+            let freq_str = PowerController::get_dynamic_freq_str(1);
+            println!("⚡ Engaged Level 1 (Ultra-Eco - {}, <3.0W target)", freq_str);
         }
         "set" => {
             let lvl = level.unwrap_or(5);
@@ -458,7 +467,9 @@ fn handle_gpu(action: Option<String>, args: Vec<String>, json: bool) {
             if json {
                 println!("{}", serde_json::to_string_pretty(&st).unwrap());
             } else {
-                println!("🎮 Discrete NVIDIA RTX 2050 Mobile");
+                let hw = HardwareProber::get_or_probe();
+                let dgpu_title = if hw.has_dgpu { &hw.dgpu_model } else { "Discrete GPU" };
+                println!("🎮 Discrete {}", dgpu_title);
                 println!("├── Runtime Status  : {}", st.runtime_status);
                 println!(
                     "├── PCIe Power State: {}",
@@ -490,7 +501,9 @@ fn handle_gpu(action: Option<String>, args: Vec<String>, json: bool) {
                 eprintln!("Error waking GPU: {}", e);
                 std::process::exit(1);
             }
-            println!("⚡ Woke discrete NVIDIA RTX 2050 Mobile to D0 active mode.");
+            let hw = HardwareProber::get_or_probe();
+            let dgpu_title = if hw.has_dgpu { &hw.dgpu_model } else { "Discrete GPU" };
+            println!("⚡ Woke discrete {} to D0 active mode.", dgpu_title);
         }
         "run" => {
             if args.is_empty() {

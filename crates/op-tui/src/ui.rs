@@ -41,7 +41,19 @@ pub fn render(frame: &mut Frame, app: &App) {
         ]),
         Line::from(vec![
             Span::styled("Platform: ", Style::default().fg(Color::DarkGray)),
-            Span::styled("AMD Ryzen 5 7535HS | NVIDIA RTX 2050 Mobile | Arch Linux", Style::default().fg(Color::Gray)),
+            Span::styled(
+                format!(
+                    "{} | {} | {}",
+                    app.telemetry.hardware.cpu_model,
+                    if app.telemetry.hardware.has_dgpu {
+                        &app.telemetry.hardware.dgpu_model
+                    } else {
+                        "Integrated Graphics"
+                    },
+                    app.telemetry.hardware.os_pretty_name
+                ),
+                Style::default().fg(Color::Gray),
+            ),
         ]),
     ];
     let header = Paragraph::new(header_text)
@@ -213,9 +225,16 @@ pub fn render(frame: &mut Frame, app: &App) {
         ]),
     ];
 
+    let fan_count = app.telemetry.hardware.fan_count;
+    let fan_title = if fan_count > 0 {
+        format!(" 🌪️ {} ACTIVE FANS ", fan_count)
+    } else {
+        " 🌪️ COOLING SYSTEM ".to_string()
+    };
+
     let fan_block = Paragraph::new(fan_lines).block(
         Block::default()
-            .title(" 🌪️ DUAL ACTIVE FANS (HP VICTUS) ")
+            .title(fan_title)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(fan_color)),
@@ -234,9 +253,15 @@ pub fn render(frame: &mut Frame, app: &App) {
     let hz_str = &app.telemetry.display_hz;
     let hz_color = if hz_str == "40" { Color::Green } else { Color::Blue };
 
+    let gpu_name_label = if app.telemetry.hardware.has_dgpu {
+        format!("{}: ", app.telemetry.hardware.dgpu_model)
+    } else {
+        "GPU: ".to_string()
+    };
+
     let gpu_lines = vec![
         Line::from(vec![
-            Span::styled("NVIDIA RTX 2050: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(gpu_name_label, Style::default().fg(Color::DarkGray)),
             Span::styled(gpu_state_str, Style::default().fg(gpu_color).add_modifier(Modifier::BOLD)),
         ]),
         Line::from(vec![

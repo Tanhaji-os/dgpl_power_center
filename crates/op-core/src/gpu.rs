@@ -16,11 +16,6 @@ pub struct GpuController;
 impl GpuController {
     /// Discover NVIDIA discrete GPU PCI device directory dynamically
     pub fn find_nvidia_pci_dir() -> PathBuf {
-        let default_path = PathBuf::from("/sys/bus/pci/devices/0000:01:00.0");
-        if default_path.exists() {
-            return default_path;
-        }
-
         let pci_dir = Path::new("/sys/bus/pci/devices");
         if let Ok(entries) = fs::read_dir(pci_dir) {
             for entry in entries.flatten() {
@@ -36,16 +31,11 @@ impl GpuController {
                 }
             }
         }
-        default_path
+        PathBuf::new()
     }
 
     /// Discover NVIDIA discrete GPU High Definition Audio PCI device directory dynamically
     pub fn find_nvidia_audio_pci_dir() -> PathBuf {
-        let default_path = PathBuf::from("/sys/bus/pci/devices/0000:01:00.1");
-        if default_path.exists() {
-            return default_path;
-        }
-
         let pci_dir = Path::new("/sys/bus/pci/devices");
         if let Ok(entries) = fs::read_dir(pci_dir) {
             for entry in entries.flatten() {
@@ -61,7 +51,7 @@ impl GpuController {
                 }
             }
         }
-        default_path
+        PathBuf::new()
     }
 
     /// Check if a discrete GPU is physically present on the PCI bus
@@ -172,7 +162,9 @@ impl GpuController {
             .unwrap_or_else(Self::find_nvidia_pci_dir);
         let audio_dir = Self::find_nvidia_audio_pci_dir();
 
-        let _ = fs::write(vga_dir.join("power/control"), "auto");
+        if vga_dir.exists() {
+            let _ = fs::write(vga_dir.join("power/control"), "auto");
+        }
         if audio_dir.exists() {
             let _ = fs::write(audio_dir.join("power/control"), "auto");
         }
@@ -205,7 +197,9 @@ impl GpuController {
         }
 
         // Re-affirm auto after terminating blocking processes
-        let _ = fs::write(vga_dir.join("power/control"), "auto");
+        if vga_dir.exists() {
+            let _ = fs::write(vga_dir.join("power/control"), "auto");
+        }
         if audio_dir.exists() {
             let _ = fs::write(audio_dir.join("power/control"), "auto");
         }

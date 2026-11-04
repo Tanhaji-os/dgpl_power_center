@@ -83,7 +83,7 @@ impl TelemetryCollector {
             battery_status: "Unknown".to_string(),
             discharge_watts: 0.0,
             energy_now_wh: 0.0,
-            energy_full_wh: 43.2,
+            energy_full_wh: 0.0,
             ac_online: false,
             current_epp: "unknown".to_string(),
             scaling_max_freq_mhz: 0,

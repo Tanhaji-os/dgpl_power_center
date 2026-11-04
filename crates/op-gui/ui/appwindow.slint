@@ -191,7 +191,7 @@ export component AppWindow inherits Window {
     in-out property <string> battery_percent_str: "60%";
     in-out property <color> battery_color: #00e676;
     in-out property <bool> battery_alert: false;
-    in-out property <string> battery_energy_str: "25.8 / 43.2 Wh";
+    in-out property <string> battery_energy_str: "-- / -- Wh";
     in-out property <string> discharge_watts_str: "7.7 W";
     in-out property <color> discharge_watts_color: #ffffff;
     in-out property <string> est_time_str: "Est. 3h 20m remaining";
@@ -216,7 +216,7 @@ export component AppWindow inherits Window {
 
     in-out property <int> dial_level: 1;
     in-out property <string> dial_name_str: "Ultra-Eco";
-    in-out property <string> dial_freq_str: "1.50 GHz";
+    in-out property <string> dial_freq_str: "-- GHz";
     in-out property <string> dial_watts_str: "< 3.0W target";
     in-out property <string> power_policy_str: "auto";
 
@@ -246,19 +246,19 @@ export component AppWindow inherits Window {
     // Cooling
     in-out property <bool> has_fans: true;
     in-out property <bool> can_control_fans: true;
-    in-out property <string> fan_card_title: "DUAL ACTIVE FANS & RPM CONTROLLER (0–100% PWM)";
+    in-out property <string> fan_card_title: "COOLING FANS & RPM CONTROLLER (0–100% PWM)";
 
     // Dial Frequencies for Ticks
-    in-out property <string> tick_1_str: "1.5G";
-    in-out property <string> tick_2_str: "1.8G";
-    in-out property <string> tick_3_str: "2.2G";
-    in-out property <string> tick_4_str: "2.6G";
-    in-out property <string> tick_5_str: "3.0G";
-    in-out property <string> tick_6_str: "3.3G";
-    in-out property <string> tick_7_str: "3.6G";
-    in-out property <string> tick_8_str: "4.0G";
-    in-out property <string> tick_9_str: "4.3G";
-    in-out property <string> tick_10_str: "4.55G";
+    in-out property <string> tick_1_str: "1";
+    in-out property <string> tick_2_str: "2";
+    in-out property <string> tick_3_str: "3";
+    in-out property <string> tick_4_str: "4";
+    in-out property <string> tick_5_str: "5";
+    in-out property <string> tick_6_str: "6";
+    in-out property <string> tick_7_str: "7";
+    in-out property <string> tick_8_str: "8";
+    in-out property <string> tick_9_str: "9";
+    in-out property <string> tick_10_str: "10";
 
     // Battery / Power
     in-out property <bool> has_battery: true;

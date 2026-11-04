@@ -17,8 +17,8 @@ pub fn perm_pcie_policy_dir() -> PathBuf {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcieDeviceStatus {
     pub id: String,                // "eth", "sd", "wifi", "gpu", "usb"
-    pub display_name: String,      // "Ethernet (eno1)"
-    pub bdf: String,               // "0000:02:00.0"
+    pub display_name: String,      // Human-readable device name
+    pub bdf: String,               // Bus Device Function (PCIe BDF)
     pub driver: String,            // "r8169"
     pub runtime_status: String,    // "active", "suspended", "disabled"
     pub policy: String,            // "auto_plug", "full_power", "eco", "disabled"
@@ -324,7 +324,9 @@ impl PcieController {
         match policy {
             "disabled" | "force_sleep" | "0w" => {
                 Self::write_policy("gpu", "disabled");
-                let _ = fs::write(vga_dir.join("power/control"), "auto");
+                if vga_dir.exists() {
+                    let _ = fs::write(vga_dir.join("power/control"), "auto");
+                }
                 if audio_dir.exists() {
                     let _ = fs::write(audio_dir.join("power/control"), "auto");
                 }
@@ -333,7 +335,9 @@ impl PcieController {
             }
             "full_power" | "d0" => {
                 Self::write_policy("gpu", "full_power");
-                let _ = fs::write(vga_dir.join("power/control"), "on");
+                if vga_dir.exists() {
+                    let _ = fs::write(vga_dir.join("power/control"), "on");
+                }
                 if audio_dir.exists() {
                     let _ = fs::write(audio_dir.join("power/control"), "on");
                 }
@@ -341,7 +345,9 @@ impl PcieController {
             }
             "auto_plug" | "auto" => {
                 Self::write_policy("gpu", "auto_plug");
-                let _ = fs::write(vga_dir.join("power/control"), "auto");
+                if vga_dir.exists() {
+                    let _ = fs::write(vga_dir.join("power/control"), "auto");
+                }
                 if audio_dir.exists() {
                     let _ = fs::write(audio_dir.join("power/control"), "auto");
                 }
@@ -551,7 +557,7 @@ impl PcieController {
             let bdf = profile.dgpu_pci_path.as_ref()
                 .and_then(|p| Path::new(p).file_name())
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "0000:01:00.0".to_string());
+                .unwrap_or_else(|| "PCIe Device".to_string());
 
             devices.push(PcieDeviceStatus {
                 id: "gpu".to_string(),
