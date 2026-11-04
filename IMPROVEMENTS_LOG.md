@@ -1,6 +1,34 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-04] Workstation Cockpit v3.0: 100% Dynamic Hardware Adaptation & Complete Hardcoding Eradication
+- **Eradication of Hardcoded Assumptions**:
+  - Removed all hardcoded CPU frequencies (`1.50 GHz - 4.55 GHz` -> dynamic sysfs discovery from `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_{min,max}_freq` and package-wide limit calculation with 10 interpolated dial steps).
+  - Removed hardcoded display refresh rates (`40/60 Hz` -> dynamic KMS DRM and `kscreen-doctor` mode extraction with fractional rounding, supporting 60Hz, 75Hz, 120Hz, 144Hz, 165Hz, 240Hz, or fixed panels).
+  - Removed hardcoded discrete GPU attribution (`NVIDIA RTX 2050 Mobile` -> dynamic PCI scanning for class `0x0300`/`0x0302`, identifying NVIDIA, AMD, Intel, or `iGPU Only`).
+  - Removed hardcoded dual active fans requirement (adapts gracefully to fanless chassis, read-only BIOS fans, or controllable PWM fans).
+  - Removed single battery assumption (dynamically sums multiple `/sys/class/power_supply/BAT*` entries and cleanly adapts to AC mains desktops).
+- **Core Hardware Engine (`crates/op-core/src/hardware.rs`)**:
+  - Implemented `HardwareProfile` and `HardwareProber`: captures CPU model, cores, threads, min/max frequencies, 10 dial steps, display modes, GPU vendor, fan count/controllability, battery presence, and host OS.
+  - Added caching & persistence via `/etc/op-workstation/hardware_profile.json` (system-wide) or `~/.config/op/hardware_profile.json` (user).
+- **Dynamic Slint Liquid-Glass UI Adaptation (`crates/op-gui/ui/appwindow.slint`, `crates/op-gui/src/lib.rs`)**:
+  - Added 1-click **"🔄 Re-detect HW"** header button and background re-probe callback.
+  - Dynamically updates dial ticks 1..10 to exact hardware frequency steps.
+  - Card 1 adapts to `"POWER SOURCE: AC MAINS"` and `"Desktop Continuous Power"` when no battery is present.
+  - Card 3 & 5 adapt to `"Passive System Cooling (Fanless)"` when no fans exist, and display `"🔒 BIOS Managed Fans (Read Only)"` when PWM control is unavailable.
+  - Card 4 & 6 adapt to `"Integrated Graphics & Display"` and hide discrete D3cold toggles when no dGPU is present.
+  - Display refresh rate toggles dynamically show exact supported rates (`min_hz` / `max_hz`) or `"🔒 Hardware Fixed Display"`.
+- **System Tray Daemon Dynamic Adaptation (`crates/op-tray/src/tray.rs`)**:
+  - Tooltip and submenus dynamically reflect active hardware capabilities.
+  - Added `"🔄 Re-detect Hardware Capabilities"` menu action.
+  - Fixed `op-power-widget.service` systemd definition to execute `op tray` instead of `op-gui`.
+- **Master Installer Hardware Integration (`install.sh`)**:
+  - Automatically executes `op hardware probe --save` during installation and upgrades to cache the hardware profile.
+- **Empirical Edge-Case Test Verification**:
+  - All 7 test dimensions in `crates/op-core/tests/verify_edge_cases.rs` verified and passing with 100% compliance under zero simulation (`DGPL-LAW-TRUTH-001`).
+
+---
+
 ## [2026-11-04] Workstation Cockpit Maintenance & Autostart Cleanup
 - **Stale Autostart Pruning**: Removed legacy `~/.config/autostart/op-power-widget.desktop` which attempted to run `op widget --minimized` (unsupported flag that caused systemd unit `app-op\x2dpower\x2dwidget@autostart.service` to enter a failed state at boot).
 - **Service Verification**: Verified that `op-power-widget.service` running `op tray` under `systemd --user` correctly handles the tray lifecycle with PID `2550` and successfully spawns `op-gui` upon tray click via `DisplayController::configure_env`.

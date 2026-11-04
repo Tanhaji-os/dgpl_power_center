@@ -5,6 +5,7 @@ pub mod gpu;
 pub mod telemetry;
 pub mod sensors;
 pub mod pcie;
+pub mod hardware;
 
 pub use fan::{FanController, FanStatus};
 pub use power::{PowerController, PowerStatus, DIAL_CONFIGS};
@@ -13,6 +14,7 @@ pub use gpu::{GpuController, GpuStatus};
 pub use telemetry::{TelemetryCollector, FullTelemetry};
 pub use sensors::{SensorController, SensorStatus};
 pub use pcie::{PcieController, PcieDeviceStatus};
+pub use hardware::{HardwareProfile, HardwareProber};
 
 use std::path::PathBuf;
 

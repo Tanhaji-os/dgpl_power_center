@@ -229,6 +229,43 @@ export component AppWindow inherits Window {
 
     in-out property <string> banner_text: "System healthy · 60 FPS tuning active";
 
+    // Dynamic Hardware Capabilities Properties
+    in-out property <string> system_summary_str: "Linux Workstation";
+    in-out property <bool> is_reprobing_hardware: false;
+
+    // GPU & Graphics
+    in-out property <string> gpu_card_title: "GRAPHICS & DISPLAY";
+    in-out property <bool> has_dgpu: true;
+    in-out property <string> dgpu_model_str: "Discrete GPU";
+
+    // Display
+    in-out property <bool> can_switch_hz: true;
+    in-out property <string> min_hz_str: "40";
+    in-out property <string> max_hz_str: "60";
+
+    // Cooling
+    in-out property <bool> has_fans: true;
+    in-out property <bool> can_control_fans: true;
+    in-out property <string> fan_card_title: "DUAL ACTIVE FANS & RPM CONTROLLER (0–100% PWM)";
+
+    // Dial Frequencies for Ticks
+    in-out property <string> tick_1_str: "1.5G";
+    in-out property <string> tick_2_str: "1.8G";
+    in-out property <string> tick_3_str: "2.2G";
+    in-out property <string> tick_4_str: "2.6G";
+    in-out property <string> tick_5_str: "3.0G";
+    in-out property <string> tick_6_str: "3.3G";
+    in-out property <string> tick_7_str: "3.6G";
+    in-out property <string> tick_8_str: "4.0G";
+    in-out property <string> tick_9_str: "4.3G";
+    in-out property <string> tick_10_str: "4.55G";
+
+    // Battery / Power
+    in-out property <bool> has_battery: true;
+
+    // CPU Scaling
+    in-out property <bool> has_cpufreq: true;
+
     // Sensors Shield Properties
     in-out property <bool> mic_muted: false;
     in-out property <string> mic_policy: "enabled";
@@ -258,6 +295,7 @@ export component AppWindow inherits Window {
     callback set_display_hz(string);
     callback clean_gpu_sleep();
     callback apply_system_tune();
+    callback force_reprobe_hardware();
     callback set_sensor_policy(string, string);
     callback set_pcie_policy(string, string);
     callback close_window();
@@ -281,13 +319,39 @@ export component AppWindow inherits Window {
                     letter-spacing: 0.8px;
                 }
                 Text {
-                    text: "AMD Ryzen 5 7535HS · RTX 2050 Mobile · Arch Linux";
+                    text: root.system_summary_str;
                     font-size: 11px;
                     color: #6c789c;
                 }
             }
 
             Rectangle { } // Spacer
+
+            // Force Re-detect Hardware Button
+            Rectangle {
+                width: 140px;
+                height: 32px;
+                border-radius: 16px;
+                background: reprobe_touch.has-hover ? #00e5ff33 : #1e2336;
+                border-width: 1px;
+                border-color: reprobe_touch.has-hover ? #00e5ff : #2b3350;
+                y: (parent.height - self.height) / 2;
+
+                reprobe_touch := TouchArea {
+                    clicked => { root.force_reprobe_hardware(); }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.is_reprobing_hardware ? "⏳ Probing..." : "🔄 Re-detect HW";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: reprobe_touch.has-hover ? #00e5ff : #8c96b5;
+                        vertical-alignment: center;
+                    }
+                }
+            }
 
             // Power source badge
             Rectangle {
@@ -348,7 +412,7 @@ export component AppWindow inherits Window {
 
                     // Battery Card
                     GlassCard {
-                        title: "BATTERY & ACTIVE POWER";
+                        title: root.has_battery ? "BATTERY & ACTIVE POWER" : "POWER SOURCE: AC MAINS";
                         accent_color: root.battery_color;
                         is_alert: root.battery_alert;
                         horizontal-stretch: 1;
@@ -358,13 +422,13 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 2px;
                                 Text {
-                                    text: root.battery_percent_str;
+                                    text: root.has_battery ? root.battery_percent_str : "100% (AC)";
                                     font-size: 24px;
                                     font-weight: 800;
                                     color: root.battery_color;
                                 }
                                 Text {
-                                    text: root.battery_energy_str;
+                                    text: root.has_battery ? root.battery_energy_str : "Desktop Continuous Power";
                                     font-size: 11px;
                                     color: #a0aec0;
                                 }
@@ -373,23 +437,23 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 spacing: 2px;
                                 Text {
-                                    text: root.discharge_watts_str;
+                                    text: root.has_battery ? root.discharge_watts_str : "Mains Powered";
                                     font-size: 15px;
                                     font-weight: 700;
                                     color: root.discharge_watts_color;
                                 }
                                 Text {
-                                    text: root.est_time_str;
+                                    text: root.has_battery ? root.est_time_str : "Zero Battery Decay";
                                     font-size: 11px;
                                     font-weight: 600;
                                     color: #00e5ff;
                                 }
                                 Text {
-                                    text: (root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown") ? ("⏱️ " + root.battery_end_time_str) : "";
+                                    text: (root.has_battery && root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown") ? ("⏱️ " + root.battery_end_time_str) : "";
                                     font-size: 10px;
                                     font-weight: 700;
                                     color: #ffab00;
-                                    visible: (root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown");
+                                    visible: (root.has_battery && root.battery_end_time_str != "" && root.battery_end_time_str != "Fully Charged" && root.battery_end_time_str != "AC Plugged In" && root.battery_end_time_str != "Calculating..." && root.battery_end_time_str != "Unknown");
                                 }
                             }
                         }
@@ -445,13 +509,13 @@ export component AppWindow inherits Window {
 
                     // Fans Card
                     GlassCard {
-                        title: "DUAL ACTIVE FANS";
+                        title: root.fan_card_title;
                         accent_color: root.fan_accent_color;
                         horizontal-stretch: 1;
 
                         VerticalLayout {
                             spacing: 4px;
-                            HorizontalLayout {
+                            if root.has_fans : HorizontalLayout {
                                 Text {
                                     text: root.fan_mode_str;
                                     font-size: 14px;
@@ -466,10 +530,16 @@ export component AppWindow inherits Window {
                                     color: root.fan_accent_color;
                                 }
                             }
+                            if !root.has_fans : Text {
+                                text: "Passive System Cooling";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                            }
                             Text {
-                                text: root.fan_speeds_str;
+                                text: root.has_fans ? root.fan_speeds_str : "Fanless Chassis · Silent Convection";
                                 font-size: 11px;
-                                color: root.fan_accent_color;
+                                color: root.has_fans ? root.fan_accent_color : #6c789c;
                                 font-weight: 600;
                             }
                         }
@@ -477,7 +547,7 @@ export component AppWindow inherits Window {
 
                     // GPU & Display Card
                     GlassCard {
-                        title: "NVIDIA RTX 2050 & DISPLAY";
+                        title: root.gpu_card_title;
                         accent_color: root.gpu_color;
                         horizontal-stretch: 1;
 
@@ -490,9 +560,9 @@ export component AppWindow inherits Window {
                                 color: root.gpu_color;
                             }
                             Text {
-                                text: "Panel Refresh: " + root.display_hz_str + " Hz (" + (root.display_mode_str == "auto" ? "Auto Sync · 40Hz Bat / 60Hz AC" : "Manual Fixed") + ")";
+                                text: "Panel Refresh: " + root.display_hz_str + " Hz (" + (root.can_switch_hz ? (root.display_mode_str == "auto" ? ("Auto Sync · " + root.min_hz_str + "Hz Bat / " + root.max_hz_str + "Hz AC") : "Manual Fixed") : "Hardware Fixed") + ")";
                                 font-size: 11px;
-                                color: root.display_mode_str == "auto" ? #00e676 : #00e5ff;
+                                color: (root.display_mode_str == "auto" && root.can_switch_hz) ? #00e676 : #00e5ff;
                                 font-weight: 600;
                             }
                         }
@@ -533,16 +603,16 @@ export component AppWindow inherits Window {
                             spacing: 4px;
                             height: 24px;
 
-                            DialTick { lvl: 1; label: "1.5G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(1); } }
-                            DialTick { lvl: 2; label: "1.8G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(2); } }
-                            DialTick { lvl: 3; label: "2.2G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(3); } }
-                            DialTick { lvl: 4; label: "2.6G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(4); } }
-                            DialTick { lvl: 5; label: "3.0G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(5); } }
-                            DialTick { lvl: 6; label: "3.3G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(6); } }
-                            DialTick { lvl: 7; label: "3.6G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(7); } }
-                            DialTick { lvl: 8; label: "4.0G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(8); } }
-                            DialTick { lvl: 9; label: "4.3G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(9); } }
-                            DialTick { lvl: 10; label: "4.55G"; cur_lvl: root.dial_level; clicked => { root.dial_selected(10); } }
+                            DialTick { lvl: 1; label: root.tick_1_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(1); } }
+                            DialTick { lvl: 2; label: root.tick_2_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(2); } }
+                            DialTick { lvl: 3; label: root.tick_3_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(3); } }
+                            DialTick { lvl: 4; label: root.tick_4_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(4); } }
+                            DialTick { lvl: 5; label: root.tick_5_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(5); } }
+                            DialTick { lvl: 6; label: root.tick_6_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(6); } }
+                            DialTick { lvl: 7; label: root.tick_7_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(7); } }
+                            DialTick { lvl: 8; label: root.tick_8_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(8); } }
+                            DialTick { lvl: 9; label: root.tick_9_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(9); } }
+                            DialTick { lvl: 10; label: root.tick_10_str; cur_lvl: root.dial_level; clicked => { root.dial_selected(10); } }
                         }
 
                         // Quick Presets & Auto Sync Policy
@@ -586,24 +656,47 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // 5. Dual Active Fans & RPM / PWM Controller (NEW Slider + Floating Scrubber Preview)
+                // 5. Active Fans & RPM / PWM Controller
                 GlassCard {
-                    title: "DUAL ACTIVE FANS & RPM CONTROLLER (0–100% PWM)";
+                    title: root.fan_card_title;
                     accent_color: #7c4dff;
 
                     VerticalLayout {
                         spacing: 10px;
 
-                        // YouTube-style Floating Scrubber Preview Bubble for Fans
-                        PreviewBubble {
-                            main_text: root.fan_is_auto ? "🔄 BIOS Dynamic Auto Curve" : ("🌪️ Manual PWM: " + root.fan_slider_pct + "%");
-                            sub_text: root.fan_is_auto ? ("Active: " + root.fan_speeds_str) : ("Target: " + root.fan_slider_est_rpm_str);
-                            badge_text: root.fan_is_applying ? "⏳ Syncing EC..." : (root.fan_is_auto ? (root.fan_watts_str + " Active") : (root.fan_slider_est_watts_str + " Target"));
+                        if !root.has_fans : HorizontalLayout {
+                            height: 48px;
+                            alignment: center;
+                            Text {
+                                text: "🍃 Chassis is passively cooled. No fan hardware or tachometer headers detected.";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.has_fans : PreviewBubble {
+                            main_text: !root.can_control_fans ? "🔒 BIOS Managed Fan Curve" : (root.fan_is_auto ? "🔄 BIOS Dynamic Auto Curve" : ("🌪️ Manual PWM: " + root.fan_slider_pct + "%"));
+                            sub_text: root.fan_is_auto || !root.can_control_fans ? ("Active: " + root.fan_speeds_str) : ("Target: " + root.fan_slider_est_rpm_str);
+                            badge_text: !root.can_control_fans ? "Read-Only RPM" : (root.fan_is_applying ? "⏳ Syncing EC..." : (root.fan_is_auto ? (root.fan_watts_str + " Active") : (root.fan_slider_est_watts_str + " Target")));
                             accent_color: root.fan_is_applying ? #ffab00 : root.fan_slider_color;
                         }
 
-                        // Interactive Fan Speed Slider (0% to 100%)
-                        Slider {
+                        if root.has_fans && !root.can_control_fans : HorizontalLayout {
+                            height: 28px;
+                            alignment: center;
+                            Text {
+                                text: "🔒 PWM software control unavailable on this motherboard. Fans run autonomously via embedded controller.";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: #ffab00;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // Interactive Fan Speed Slider (0% to 100%) - only when controllable
+                        if root.has_fans && root.can_control_fans : Slider {
                             minimum: 0;
                             maximum: 100;
                             value: root.fan_slider_pct;
@@ -615,8 +708,8 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Quick Fan Presets & Mode Buttons
-                        HorizontalLayout {
+                        // Quick Fan Presets & Mode Buttons - only when controllable
+                        if root.has_fans && root.can_control_fans : HorizontalLayout {
                             spacing: 8px;
                             ActionButton {
                                 text: "🔄 Dynamic Auto";
@@ -671,38 +764,48 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 width: 50px;
                             }
-                            ActionButton {
-                                text: (root.display_mode_str == "auto" && root.display_hz_str == "40") ? "🔋 40 Hz (Live)" : "🔋 40 Hz (Manual)";
-                                is_active: root.display_mode_str == "40";
+                            if root.can_switch_hz : ActionButton {
+                                text: (root.display_mode_str == "auto" && root.display_hz_str == root.min_hz_str) ? ("🔋 " + root.min_hz_str + " Hz (Live)") : ("🔋 " + root.min_hz_str + " Hz (Manual)");
+                                is_active: root.display_mode_str == root.min_hz_str;
                                 active_color: #00e5ff;
-                                is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "40";
+                                is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == root.min_hz_str;
                                 current_hw_color: #ffab00;
-                                clicked => { root.set_display_hz("40"); }
+                                clicked => { root.set_display_hz(root.min_hz_str); }
                             }
-                            ActionButton {
-                                text: (root.display_mode_str == "auto" && root.display_hz_str == "60") ? "⚡ 60 Hz (Live)" : "⚡ 60 Hz (Manual)";
-                                is_active: root.display_mode_str == "60";
+                            if root.can_switch_hz : ActionButton {
+                                text: (root.display_mode_str == "auto" && root.display_hz_str == root.max_hz_str) ? ("⚡ " + root.max_hz_str + " Hz (Live)") : ("⚡ " + root.max_hz_str + " Hz (Manual)");
+                                is_active: root.display_mode_str == root.max_hz_str;
                                 active_color: #00e5ff;
-                                is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == "60";
+                                is_current_hw: root.display_mode_str == "auto" && root.display_hz_str == root.max_hz_str;
                                 current_hw_color: #ffab00;
-                                clicked => { root.set_display_hz("60"); }
+                                clicked => { root.set_display_hz(root.max_hz_str); }
                             }
-                            ActionButton {
-                                text: root.display_mode_str == "auto" ? "🔄 Auto Sync (Active)" : "🔄 Auto Sync (40Hz Bat / 60Hz AC)";
+                            if root.can_switch_hz : ActionButton {
+                                text: root.display_mode_str == "auto" ? "🔄 Auto Sync (Active)" : ("🔄 Auto Sync (" + root.min_hz_str + "Hz Bat / " + root.max_hz_str + "Hz AC)");
                                 is_active: root.display_mode_str == "auto";
                                 active_color: #00e676;
                                 clicked => { root.set_display_hz("auto"); }
+                            }
+                            if !root.can_switch_hz : ActionButton {
+                                text: "🔒 " + root.display_hz_str + " Hz (Hardware Fixed Display)";
+                                is_active: true;
+                                active_color: #00e5ff;
                             }
                         }
 
                         // GPU D3cold & Workstation Tune
                         HorizontalLayout {
                             spacing: 8px;
-                            ActionButton {
+                            if root.has_dgpu : ActionButton {
                                 text: "🛡️ Force Clean GPU to D3cold (0.0W)";
                                 btn_color: #2e1a38;
                                 text_color: #e040fb;
                                 clicked => { root.clean_gpu_sleep(); }
+                            }
+                            if !root.has_dgpu : ActionButton {
+                                text: "🛡️ Integrated Graphics Only (0.0W dGPU)";
+                                btn_color: #161a29;
+                                text_color: #8c96b5;
                             }
                             ActionButton {
                                 text: "🚀 Apply 60 FPS Mac-Smooth Tuning";
@@ -978,10 +1081,10 @@ export component AppWindow inherits Window {
                         }
 
                         // Discrete GPU
-                        HorizontalLayout {
+                        if root.has_dgpu : HorizontalLayout {
                             spacing: 8px;
                             Text {
-                                text: "🎮 RTX 2050:";
+                                text: "🎮 " + root.dgpu_model_str + ":";
                                 font-size: 11px;
                                 font-weight: 700;
                                 color: #8c96b5;
@@ -1005,6 +1108,22 @@ export component AppWindow inherits Window {
                                 is_active: root.gpu_pcie_policy == "full_power";
                                 active_color: #ffab00;
                                 clicked => { root.set_pcie_policy("gpu", "full_power"); }
+                            }
+                        }
+                        if !root.has_dgpu : HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🎮 GPU:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            ActionButton {
+                                text: "Integrated GPU Only (Zero Discrete PCIe Drain)";
+                                is_active: true;
+                                active_color: #00e676;
                             }
                         }
 

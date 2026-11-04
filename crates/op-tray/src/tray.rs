@@ -6,7 +6,7 @@ use ksni::{
     ToolTip, Tray,
 };
 use op_core::{
-    DisplayController, FanController, GpuController, PcieController, PowerController,
+    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
     SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 
@@ -205,10 +205,19 @@ impl Tray for OpTray {
 
     fn tool_tip(&self) -> ToolTip {
         Self::mark_hover_active();
-        let gpu_str = if self.is_d3cold { "D3cold (0.0W Sleep)" } else { "D0 (Active)" };
+        let hw = HardwareProber::get_or_probe();
+        let gpu_str = if !hw.has_dgpu {
+            "iGPU Only (0.0W dGPU)".to_string()
+        } else if self.is_d3cold {
+            "D3cold (0.0W Sleep)".to_string()
+        } else {
+            "D0 (Active)".to_string()
+        };
         let lvl = self.dial_level.unwrap_or(5);
 
-        let time_line = if self.est_end_clock == "Fully Charged"
+        let time_line = if !hw.has_battery {
+            "🔌 Continuous AC Mains (Desktop)".to_string()
+        } else if self.est_end_clock == "Fully Charged"
             || self.est_end_clock == "AC Plugged In"
             || self.est_end_clock == "Calculating..."
             || self.est_end_clock.is_empty()
@@ -218,10 +227,24 @@ impl Tray for OpTray {
             format!("⏱️ {} · {}", self.est_time_str, self.est_end_clock)
         };
 
-        let display_mode_desc = if self.display_override == "auto" {
-            format!("{} Hz (Auto Sync: 40Hz Bat / 60Hz AC)", self.display_hz)
+        let display_mode_desc = if !hw.can_switch_hz {
+            format!("{} Hz (Hardware Fixed)", self.display_hz)
+        } else if self.display_override == "auto" {
+            format!("{} Hz (Auto Sync: {}Hz Bat / {}Hz AC)", self.display_hz, hw.min_refresh_hz, hw.max_refresh_hz)
         } else {
             format!("{} Hz (Manual Lock)", self.display_hz)
+        };
+
+        let power_line = if hw.has_battery {
+            format!("🔋 Battery: {} · {:.1} W\n{}\n", self.energy_summary_str, self.discharge_watts, time_line)
+        } else {
+            "🔌 Power Source: Continuous AC Mains (Desktop)\n".to_string()
+        };
+
+        let fan_line = if hw.has_fans {
+            format!("🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM · {:.1} W)\n", self.fan_mode, self.cpu_rpm, self.gpu_rpm, self.fan_watts)
+        } else {
+            "🌪️ Cooling: Passive Fanless Chassis\n".to_string()
         };
 
         ToolTip {
@@ -229,18 +252,14 @@ impl Tray for OpTray {
             icon_pixmap: Vec::new(),
             title: "👑 OP Workstation Cockpit".to_string(),
             description: format!(
-                "⚡ Power: Level {} ({})\n🔋 Battery: {} · {:.1} W\n{}\n🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n🌪️ Fans: {} (CPU: {} RPM, GPU: {} RPM · {:.1} W)\n🖥️ Display: {}",
+                "⚡ Power: Level {} ({})\n{}{}🌡️ CPU: {:.1}°C | 🎮 GPU: {}\n{}🖥️ Display: {}",
                 lvl,
                 self.dial_name,
-                self.energy_summary_str,
-                self.discharge_watts,
-                time_line,
+                power_line,
+                "",
                 self.cpu_temp_c,
                 gpu_str,
-                self.fan_mode,
-                self.cpu_rpm,
-                self.gpu_rpm,
-                self.fan_watts,
+                fan_line,
                 display_mode_desc
             ),
         }
@@ -257,6 +276,7 @@ impl Tray for OpTray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         Self::mark_hover_active();
+        let hw = HardwareProber::get_or_probe();
         let lvl = self.dial_level.unwrap_or(5);
         let mut items: Vec<MenuItem<Self>> = Vec::new();
 
@@ -274,29 +294,40 @@ impl Tray for OpTray {
             .into(),
         );
 
-        let header_time = if self.est_end_clock == "Fully Charged"
-            || self.est_end_clock == "AC Plugged In"
-            || self.est_end_clock == "Calculating..."
-            || self.est_end_clock.is_empty()
-        {
-            self.est_time_str.clone()
-        } else {
-            format!("{} ({})", self.est_time_str, self.est_end_clock)
-        };
+        if hw.has_battery {
+            let header_time = if self.est_end_clock == "Fully Charged"
+                || self.est_end_clock == "AC Plugged In"
+                || self.est_end_clock == "Calculating..."
+                || self.est_end_clock.is_empty()
+            {
+                self.est_time_str.clone()
+            } else {
+                format!("{} ({})", self.est_time_str, self.est_end_clock)
+            };
 
-        items.push(
-            StandardItem {
-                label: format!(
-                    "🔋 {} · {:.1} W · ⏱️ {}",
-                    self.energy_summary_str,
-                    self.discharge_watts,
-                    header_time
-                ),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-        );
+            items.push(
+                StandardItem {
+                    label: format!(
+                        "🔋 {} · {:.1} W · ⏱️ {}",
+                        self.energy_summary_str,
+                        self.discharge_watts,
+                        header_time
+                    ),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        } else {
+            items.push(
+                StandardItem {
+                    label: "🔌 Power Source: Continuous AC Mains (Desktop)".to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         items.push(MenuItem::Separator);
 
@@ -324,12 +355,17 @@ impl Tray for OpTray {
         power_items.push(MenuItem::Separator);
 
         // Quick presets
+        let min_hz_str = hw.min_refresh_hz.to_string();
+        let max_hz_str = hw.max_refresh_hz.to_string();
+        let max_freq_str = PowerController::get_dynamic_freq_str(10);
+
+        let min_hz_clone = min_hz_str.clone();
         power_items.push(
             StandardItem {
-                label: "🌙 Ultra-Saving Preset (Level 1, 40Hz, Silent Fans)".to_string(),
-                activate: Box::new(|this: &mut Self| {
+                label: format!("🌙 Ultra-Saving Preset (Level 1, {}Hz, Silent Fans)", min_hz_str),
+                activate: Box::new(move |this: &mut Self| {
                     let _ = PowerController::set_dial(1);
-                    let _ = DisplayController::set_refresh_rate("40");
+                    let _ = DisplayController::set_refresh_rate(&min_hz_clone);
                     let _ = FanController::set_silent();
                     this.update_power_state();
                 }),
@@ -350,24 +386,26 @@ impl Tray for OpTray {
             }
             .into(),
         );
+        let max_hz_clone1 = max_hz_str.clone();
         power_items.push(
             StandardItem {
-                label: "⚡ Performance Light (Level 6, 60Hz)".to_string(),
-                activate: Box::new(|this: &mut Self| {
+                label: format!("⚡ Performance Light (Level 6, {}Hz)", max_hz_str),
+                activate: Box::new(move |this: &mut Self| {
                     let _ = PowerController::set_dial(6);
-                    let _ = DisplayController::set_refresh_rate("60");
+                    let _ = DisplayController::set_refresh_rate(&max_hz_clone1);
                     this.update_power_state();
                 }),
                 ..Default::default()
             }
             .into(),
         );
+        let max_hz_clone2 = max_hz_str.clone();
         power_items.push(
             StandardItem {
-                label: "🚀 AC Max Unleashed (Level 10, 4.55GHz)".to_string(),
-                activate: Box::new(|this: &mut Self| {
+                label: format!("🚀 AC Max Unleashed (Level 10, {})", max_freq_str),
+                activate: Box::new(move |this: &mut Self| {
                     let _ = PowerController::set_dial(10);
-                    let _ = DisplayController::set_refresh_rate("60");
+                    let _ = DisplayController::set_refresh_rate(&max_hz_clone2);
                     this.update_power_state();
                 }),
                 ..Default::default()
@@ -404,176 +442,237 @@ impl Tray for OpTray {
             .into(),
         );
 
-        // 3. Dual Active Fans Submenu
-        let fan_items = vec![
-            StandardItem {
-                label: format!("Current: CPU {} RPM · GPU {} RPM (~{:.1} W)", self.cpu_rpm, self.gpu_rpm, self.fan_watts),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-            MenuItem::Separator,
-            CheckmarkItem {
-                label: "🔄 Dynamic Auto (BIOS Curve - pwm1_enable=2)".to_string(),
-                checked: self.fan_mode.contains("Auto"),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = FanController::set_auto();
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "🤫 Silent (0% PWM · 0.0W - pwm1_enable=1)".to_string(),
-                checked: self.fan_mode.contains("Silent") || self.fan_mode.contains("0%"),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = FanController::set_silent();
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "🍃 Quiet (35% PWM · ~0.6W)".to_string(),
-                checked: self.fan_mode.contains("35%"),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = FanController::set_percent(35);
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "⚡ High (70% PWM · ~2.8W)".to_string(),
-                checked: self.fan_mode.contains("70%"),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = FanController::set_percent(70);
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "🌪️ Max Turbo (100% PWM · ~5.0W - pwm1_enable=0)".to_string(),
-                checked: self.fan_mode.contains("Max") || self.fan_mode.contains("Turbo"),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = FanController::set_max();
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-        ];
+        // 3. System Fans Submenu
+        if !hw.has_fans {
+            items.push(
+                StandardItem {
+                    label: "🌪️  Cooling: Passive System Cooling (Fanless)".to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        } else if !hw.can_control_pwm {
+            let fan_items = vec![
+                StandardItem {
+                    label: format!("Current: CPU {} RPM · GPU {} RPM (~{:.1} W)", self.cpu_rpm, self.gpu_rpm, self.fan_watts),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                StandardItem {
+                    label: "🔒 Controlled Autonomously by BIOS (Read-Only RPM)".to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            ];
+            items.push(
+                SubMenu {
+                    label: format!("🌪️  System Fans: {} RPM (BIOS Managed)", self.cpu_rpm.max(self.gpu_rpm)),
+                    submenu: fan_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        } else {
+            let fan_items = vec![
+                StandardItem {
+                    label: format!("Current: CPU {} RPM · GPU {} RPM (~{:.1} W)", self.cpu_rpm, self.gpu_rpm, self.fan_watts),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                CheckmarkItem {
+                    label: "🔄 Dynamic Auto (BIOS Curve - pwm1_enable=2)".to_string(),
+                    checked: self.fan_mode.contains("Auto"),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = FanController::set_auto();
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                CheckmarkItem {
+                    label: "🤫 Silent (0% PWM · 0.0W - pwm1_enable=1)".to_string(),
+                    checked: self.fan_mode.contains("Silent") || self.fan_mode.contains("0%"),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = FanController::set_silent();
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                CheckmarkItem {
+                    label: "🍃 Quiet (35% PWM · ~0.6W)".to_string(),
+                    checked: self.fan_mode.contains("35%"),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = FanController::set_percent(35);
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                CheckmarkItem {
+                    label: "⚡ High (70% PWM · ~2.8W)".to_string(),
+                    checked: self.fan_mode.contains("70%"),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = FanController::set_percent(70);
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                CheckmarkItem {
+                    label: "🌪️ Max Turbo (100% PWM · ~5.0W - pwm1_enable=0)".to_string(),
+                    checked: self.fan_mode.contains("Max") || self.fan_mode.contains("Turbo"),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = FanController::set_max();
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ];
 
-        items.push(
-            SubMenu {
-                label: format!("🌪️  Dual Active Fans ({})", self.fan_mode),
-                submenu: fan_items,
-                ..Default::default()
-            }
-            .into(),
-        );
+            items.push(
+                SubMenu {
+                    label: format!("🌪️  Active Cooling ({})", self.fan_mode),
+                    submenu: fan_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         // 4. Display Refresh Rate Submenu
-        let is_auto = self.display_override == "auto";
-        let is_manual_40 = self.display_override == "40";
-        let is_manual_60 = self.display_override == "60";
-
-        let auto_label = format!(
-            "🔄 Auto Sync Mode (Currently: {} Hz on {} · 40Hz Bat / 60Hz AC)",
-            self.display_hz,
-            if self.ac_online { "AC" } else { "Battery" }
-        );
-
-        let display_items = vec![
-            CheckmarkItem {
-                label: auto_label,
-                checked: is_auto,
-                activate: Box::new(|this: &mut Self| {
-                    let _ = DisplayController::set_refresh_rate("auto");
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            MenuItem::Separator,
-            CheckmarkItem {
-                label: "🔋 40 Hz (Manual Lock - Battery Saver)".to_string(),
-                checked: is_manual_40,
-                activate: Box::new(|this: &mut Self| {
-                    let _ = DisplayController::set_refresh_rate("40");
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "⚡ 60 Hz (Manual Lock - Smooth Desktop)".to_string(),
-                checked: is_manual_60,
-                activate: Box::new(|this: &mut Self| {
-                    let _ = DisplayController::set_refresh_rate("60");
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-        ];
-
-        let display_submenu_label = if is_auto {
-            format!("🖥️  Display Refresh Rate ({} Hz · Auto Sync Active)", self.display_hz)
+        if !hw.can_switch_hz {
+            items.push(
+                StandardItem {
+                    label: format!("🖥️  Display Refresh: {} Hz (Hardware Fixed)", self.display_hz),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
         } else {
-            format!("🖥️  Display Refresh Rate ({} Hz · Manual Lock)", self.display_hz)
-        };
+            let is_auto = self.display_override == "auto";
+            let is_manual_min = self.display_override == min_hz_str;
+            let is_manual_max = self.display_override == max_hz_str;
 
-        items.push(
-            SubMenu {
-                label: display_submenu_label,
-                submenu: display_items,
-                ..Default::default()
-            }
-            .into(),
-        );
+            let auto_label = format!(
+                "🔄 Auto Sync Mode (Currently: {} Hz on {} · {}Hz Bat / {}Hz AC)",
+                self.display_hz,
+                if self.ac_online { "AC" } else { "Battery" },
+                min_hz_str,
+                max_hz_str
+            );
+
+            let min_hz_item = min_hz_str.clone();
+            let max_hz_item = max_hz_str.clone();
+            let display_items = vec![
+                CheckmarkItem {
+                    label: auto_label,
+                    checked: is_auto,
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = DisplayController::set_refresh_rate("auto");
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                CheckmarkItem {
+                    label: format!("🔋 {} Hz (Manual Lock - Battery Saver)", min_hz_str),
+                    checked: is_manual_min,
+                    activate: Box::new(move |this: &mut Self| {
+                        let _ = DisplayController::set_refresh_rate(&min_hz_item);
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                CheckmarkItem {
+                    label: format!("⚡ {} Hz (Manual Lock - Smooth Desktop)", max_hz_str),
+                    checked: is_manual_max,
+                    activate: Box::new(move |this: &mut Self| {
+                        let _ = DisplayController::set_refresh_rate(&max_hz_item);
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ];
+
+            let display_submenu_label = if is_auto {
+                format!("🖥️  Display Refresh Rate ({} Hz · Auto Sync Active)", self.display_hz)
+            } else {
+                format!("🖥️  Display Refresh Rate ({} Hz · Manual Lock)", self.display_hz)
+            };
+
+            items.push(
+                SubMenu {
+                    label: display_submenu_label,
+                    submenu: display_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         // 5. Discrete GPU Submenu
-        let gpu_state_label = if self.is_d3cold {
-            "💤 State: D3cold (0.0W Power Cut)"
+        if !hw.has_dgpu {
+            items.push(
+                StandardItem {
+                    label: "🎮 Graphics: Integrated GPU Only (Zero Discrete Drain)".to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
         } else {
-            "⚡ State: D0 Active (~4.1W Idle)"
-        };
+            let gpu_state_label = if self.is_d3cold {
+                "💤 State: D3cold (0.0W Power Cut)"
+            } else {
+                "⚡ State: D0 Active (~4.1W Idle)"
+            };
 
-        let gpu_items = vec![
-            StandardItem {
-                label: gpu_state_label.to_string(),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: format!("Active Compute Apps: {}", self.active_gpu_apps),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-            MenuItem::Separator,
-            StandardItem {
-                label: "🛡️ Force Clean to D3cold (Cut GPU Power to 0.0W)".to_string(),
-                activate: Box::new(|this: &mut Self| {
-                    let _ = GpuController::clean_sleep();
-                    this.update_power_state();
-                }),
-                ..Default::default()
-            }
-            .into(),
-        ];
+            let gpu_items = vec![
+                StandardItem {
+                    label: gpu_state_label.to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: format!("Active Compute Apps: {}", self.active_gpu_apps),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                StandardItem {
+                    label: "🛡️ Force Clean to D3cold (Cut GPU Power to 0.0W)".to_string(),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ = GpuController::clean_sleep();
+                        this.update_power_state();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ];
 
-        items.push(
-            SubMenu {
-                label: format!("🎮 Discrete GPU (RTX 2050 Mobile: {})", if self.is_d3cold { "0.0W" } else { "Active" }),
-                submenu: gpu_items,
-                ..Default::default()
-            }
-            .into(),
-        );
+            items.push(
+                SubMenu {
+                    label: format!("🎮 Discrete GPU ({}: {})", hw.dgpu_model, if self.is_d3cold { "0.0W" } else { "Active" }),
+                    submenu: gpu_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         items.push(MenuItem::Separator);
 
@@ -949,6 +1048,19 @@ impl Tray for OpTray {
         );
 
         items.push(MenuItem::Separator);
+
+        // Re-detect Hardware
+        items.push(
+            StandardItem {
+                label: "🔄 Re-detect Hardware Capabilities".to_string(),
+                activate: Box::new(|this: &mut Self| {
+                    let _ = HardwareProber::force_reprobe();
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
 
         // 7. Quit Tray
         items.push(

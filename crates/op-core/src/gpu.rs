@@ -64,14 +64,23 @@ impl GpuController {
         default_path
     }
 
-    /// Check if NVIDIA discrete GPU is physically present on the PCI bus
+    /// Check if a discrete GPU is physically present on the PCI bus
     pub fn is_device_present() -> bool {
-        Self::find_nvidia_pci_dir().exists()
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        profile.has_dgpu && Self::find_nvidia_pci_dir().exists()
     }
 
     /// Read raw PCIe runtime power status without waking the GPU
     pub fn get_runtime_status() -> String {
-        let pci_dir = Self::find_nvidia_pci_dir();
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        if !profile.has_dgpu {
+            return "iGPU Only".to_string();
+        }
+
+        let pci_dir = profile.dgpu_pci_path
+            .map(PathBuf::from)
+            .unwrap_or_else(Self::find_nvidia_pci_dir);
+
         if !pci_dir.exists() {
             return "offline".to_string();
         }
@@ -83,6 +92,11 @@ impl GpuController {
 
     /// Read raw PCIe audio runtime power status without waking the GPU
     pub fn get_audio_runtime_status() -> String {
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        if !profile.has_dgpu {
+            return "offline".to_string();
+        }
+
         let pci_dir = Self::find_nvidia_audio_pci_dir();
         if !pci_dir.exists() {
             return "offline".to_string();
@@ -95,9 +109,10 @@ impl GpuController {
 
     /// Read full GPU status
     pub fn get_status() -> GpuStatus {
-        if !Self::is_device_present() {
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        if !profile.has_dgpu {
             return GpuStatus {
-                runtime_status: "offline".to_string(),
+                runtime_status: "iGPU Only (0.0W)".to_string(),
                 is_d3cold: true,
                 est_power_watts: 0.0,
                 active_processes: Vec::new(),
@@ -117,7 +132,7 @@ impl GpuController {
         };
 
         let mut active_processes = Vec::new();
-        if !is_d3cold {
+        if !is_d3cold && profile.dgpu_vendor == "nvidia" {
             // Scan /proc or fuser on /dev/nvidia* safely
             if let Ok(output) = Command::new("fuser").args(["/dev/nvidia0", "/dev/nvidiactl"]).output() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
@@ -140,7 +155,8 @@ impl GpuController {
 
     /// Safely terminate applications holding the discrete GPU to allow D3cold sleep
     pub fn clean_sleep() -> Result<(), String> {
-        if !Self::is_device_present() {
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        if !profile.has_dgpu {
             return Ok(());
         }
 

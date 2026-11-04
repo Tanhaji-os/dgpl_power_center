@@ -238,6 +238,14 @@ else
     fi
 fi
 
+# Auto-probe hardware and generate profile cache during installation
+echo -e "\n${BOLD}${BLUE}==> Probing & caching system hardware profile...${NC}"
+if [[ "${DRY_RUN}" == true ]]; then
+    echo "[DRY-RUN] ${BIN_DIR}/op hardware probe --save"
+else
+    "${BIN_DIR}/op" hardware probe --save || true
+fi
+
 # Install Desktop Application Entry
 DESKTOP_ENTRY="${APPS_DIR}/op-gui.desktop"
 echo -e "Installing desktop application launcher: ${CYAN}${DESKTOP_ENTRY}${NC}"
@@ -277,7 +285,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_DIR}/op-gui
+ExecStart=${BIN_DIR}/op tray
 Restart=on-failure
 RestartSec=5s
 Environment=PATH=${BIN_DIR}:/usr/bin:/bin

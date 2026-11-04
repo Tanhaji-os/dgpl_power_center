@@ -1,7 +1,7 @@
 slint::include_modules!();
 
 use op_core::{
-    DisplayController, FanController, GpuController, PcieController, PowerController,
+    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
     SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 use op_tune::SystemTuner;
@@ -21,21 +21,6 @@ enum FanCommand {
     Percent(u8),
 }
 
-fn dial_freq_str(lvl: u8) -> &'static str {
-    match lvl {
-        1 => "1.50 GHz",
-        2 => "1.80 GHz",
-        3 => "2.20 GHz",
-        4 => "2.60 GHz",
-        5 => "3.00 GHz",
-        6 => "3.30 GHz",
-        7 => "3.60 GHz",
-        8 => "4.00 GHz",
-        9 => "4.30 GHz",
-        10 => "4.55 GHz",
-        _ => "3.00 GHz",
-    }
-}
 
 fn fan_pct_meta(pct: u8) -> (&'static str, &'static str, Color) {
     if pct == 0 {
@@ -236,12 +221,50 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_usb_policy(usb.policy.clone().into());
             }
 
+            // Dynamic Hardware Capabilities
+            let hw = HardwareProber::get_or_probe();
+            app.set_system_summary_str(hw.system_summary().into());
+            app.set_has_battery(hw.has_battery);
+            app.set_has_cpufreq(hw.has_cpufreq);
+            app.set_has_dgpu(hw.has_dgpu);
+            app.set_dgpu_model_str(hw.dgpu_model.clone().into());
+            let gpu_title = if hw.has_dgpu {
+                format!("{} & DISPLAY", hw.dgpu_model.to_uppercase())
+            } else {
+                "INTEGRATED GRAPHICS & DISPLAY".to_string()
+            };
+            app.set_gpu_card_title(gpu_title.into());
+            app.set_can_switch_hz(hw.can_switch_hz);
+            app.set_min_hz_str(hw.min_refresh_hz.to_string().into());
+            app.set_max_hz_str(hw.max_refresh_hz.to_string().into());
+            app.set_has_fans(hw.has_fans);
+            app.set_can_control_fans(hw.can_control_pwm);
+            let fan_title = if hw.has_fans {
+                let pwm_str = if hw.can_control_pwm { "ACTIVE COOLING & RPM CONTROLLER" } else { "BIOS MANAGED FANS (READ ONLY)" };
+                format!("{} ({} FAN{})", pwm_str, hw.fan_count, if hw.fan_count > 1 { "S" } else { "" })
+            } else {
+                "PASSIVE SYSTEM COOLING (FANLESS)".to_string()
+            };
+            app.set_fan_card_title(fan_title.into());
+
+            // Dynamic Dial Ticks (1..10)
+            app.set_tick_1_str(PowerController::get_dynamic_freq_str(1).replace(" GHz", "G").into());
+            app.set_tick_2_str(PowerController::get_dynamic_freq_str(2).replace(" GHz", "G").into());
+            app.set_tick_3_str(PowerController::get_dynamic_freq_str(3).replace(" GHz", "G").into());
+            app.set_tick_4_str(PowerController::get_dynamic_freq_str(4).replace(" GHz", "G").into());
+            app.set_tick_5_str(PowerController::get_dynamic_freq_str(5).replace(" GHz", "G").into());
+            app.set_tick_6_str(PowerController::get_dynamic_freq_str(6).replace(" GHz", "G").into());
+            app.set_tick_7_str(PowerController::get_dynamic_freq_str(7).replace(" GHz", "G").into());
+            app.set_tick_8_str(PowerController::get_dynamic_freq_str(8).replace(" GHz", "G").into());
+            app.set_tick_9_str(PowerController::get_dynamic_freq_str(9).replace(" GHz", "G").into());
+            app.set_tick_10_str(PowerController::get_dynamic_freq_str(10).replace(" GHz", "G").into());
+
             // Power Dial
             let lvl = pwr.level.unwrap_or(5);
             app.set_power_policy_str(pwr.power_policy.clone().into());
             app.set_dial_level(lvl as i32);
             app.set_dial_name_str(pwr.level_name.clone().into());
-            app.set_dial_freq_str(dial_freq_str(lvl).into());
+            app.set_dial_freq_str(PowerController::get_dynamic_freq_str(lvl).into());
             if (1..=10).contains(&lvl) {
                 app.set_dial_watts_str(DIAL_CONFIGS[(lvl - 1) as usize].est_watts.into());
             }
@@ -276,11 +299,12 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_dial_level(l as i32);
                 let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
                 app.set_dial_name_str(name.into());
-                app.set_dial_freq_str(dial_freq_str(l).into());
+                let freq_str = PowerController::get_dynamic_freq_str(l);
+                app.set_dial_freq_str(freq_str.as_str().into());
                 if (1..=10).contains(&l) {
                     app.set_dial_watts_str(DIAL_CONFIGS[(l - 1) as usize].est_watts.into());
                 }
-                app.set_banner_text(format!("⚡ Applying Power Dial Level {}: {} ({})...", l, name, dial_freq_str(l)).into());
+                app.set_banner_text(format!("⚡ Applying Power Dial Level {}: {} ({})...", l, name, freq_str).into());
             }
             let app_weak_async = app_weak.clone();
             let pending_async = pending_dial.clone();
@@ -290,13 +314,14 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(app) = app_weak_async.upgrade() {
                         let name = DIAL_CONFIGS.get((l.saturating_sub(1)) as usize).map(|c| c.name).unwrap_or("Custom");
-                        app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {} ({})", l, name, dial_freq_str(l)).into());
+                        let freq_str = PowerController::get_dynamic_freq_str(l);
+                        app.set_banner_text(format!("⚡ Applied Power Dial Level {}: {} ({})", l, name, freq_str).into());
                         app.set_dial_level(l as i32);
                         let telem = TelemetryCollector::collect();
                         let pwr = &telem.power;
                         app.set_power_policy_str(pwr.power_policy.clone().into());
                         app.set_dial_name_str(pwr.level_name.clone().into());
-                        app.set_dial_freq_str(dial_freq_str(l).into());
+                        app.set_dial_freq_str(PowerController::get_dynamic_freq_str(l).into());
                         if (1..=10).contains(&l) {
                             app.set_dial_watts_str(DIAL_CONFIGS[(l - 1) as usize].est_watts.into());
                         }
@@ -322,7 +347,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_dial_level(target_lvl as i32);
                 let name = DIAL_CONFIGS[(target_lvl - 1) as usize].name;
                 app.set_dial_name_str(name.into());
-                app.set_dial_freq_str(dial_freq_str(target_lvl).into());
+                app.set_dial_freq_str(PowerController::get_dynamic_freq_str(target_lvl).into());
                 app.set_dial_watts_str(DIAL_CONFIGS[(target_lvl - 1) as usize].est_watts.into());
                 app.set_banner_text(format!("🔄 Switching to Auto Power Sync (Level {} on {})...", target_lvl, if is_ac { "AC" } else { "Battery" }).into());
             }
@@ -337,7 +362,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_power_policy_str(pwr.power_policy.clone().into());
                         app.set_dial_level(lvl as i32);
                         app.set_dial_name_str(pwr.level_name.clone().into());
-                        app.set_dial_freq_str(dial_freq_str(lvl).into());
+                        app.set_dial_freq_str(PowerController::get_dynamic_freq_str(lvl).into());
                         if (1..=10).contains(&lvl) {
                             app.set_dial_watts_str(DIAL_CONFIGS[(lvl - 1) as usize].est_watts.into());
                         }
@@ -635,6 +660,69 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                             Ok(_) => app.set_banner_text(format!("✅ PCIe device '{}' set to '{}'", d_str, p_str).into()),
                             Err(e) => app.set_banner_text(format!("❌ Failed: {}", e).into()),
                         }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_force_reprobe_hardware(move || {
+            if let Some(app) = app_weak.upgrade() {
+                app.set_is_reprobing_hardware(true);
+                app.set_banner_text("🔄 Dynamic Hardware Detection: Probing CPU, Display, GPU, Fans, Battery...".into());
+            }
+            let app_weak_async = app_weak.clone();
+            std::thread::spawn(move || {
+                let new_prof = HardwareProber::force_reprobe();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app_weak_async.upgrade() {
+                        app.set_is_reprobing_hardware(false);
+                        app.set_system_summary_str(new_prof.system_summary().into());
+                        app.set_has_battery(new_prof.has_battery);
+                        app.set_has_cpufreq(new_prof.has_cpufreq);
+                        app.set_has_dgpu(new_prof.has_dgpu);
+                        app.set_dgpu_model_str(new_prof.dgpu_model.clone().into());
+                        let gpu_title = if new_prof.has_dgpu {
+                            format!("{} & DISPLAY", new_prof.dgpu_model.to_uppercase())
+                        } else {
+                            "INTEGRATED GRAPHICS & DISPLAY".to_string()
+                        };
+                        app.set_gpu_card_title(gpu_title.into());
+                        app.set_can_switch_hz(new_prof.can_switch_hz);
+                        app.set_min_hz_str(new_prof.min_refresh_hz.to_string().into());
+                        app.set_max_hz_str(new_prof.max_refresh_hz.to_string().into());
+                        app.set_has_fans(new_prof.has_fans);
+                        app.set_can_control_fans(new_prof.can_control_pwm);
+                        let fan_title = if new_prof.has_fans {
+                            let pwm_str = if new_prof.can_control_pwm { "ACTIVE COOLING & RPM CONTROLLER" } else { "BIOS MANAGED FANS (READ ONLY)" };
+                            format!("{} ({} FAN{})", pwm_str, new_prof.fan_count, if new_prof.fan_count > 1 { "S" } else { "" })
+                        } else {
+                            "PASSIVE SYSTEM COOLING (FANLESS)".to_string()
+                        };
+                        app.set_fan_card_title(fan_title.into());
+
+                        app.set_tick_1_str(PowerController::get_dynamic_freq_str(1).replace(" GHz", "G").into());
+                        app.set_tick_2_str(PowerController::get_dynamic_freq_str(2).replace(" GHz", "G").into());
+                        app.set_tick_3_str(PowerController::get_dynamic_freq_str(3).replace(" GHz", "G").into());
+                        app.set_tick_4_str(PowerController::get_dynamic_freq_str(4).replace(" GHz", "G").into());
+                        app.set_tick_5_str(PowerController::get_dynamic_freq_str(5).replace(" GHz", "G").into());
+                        app.set_tick_6_str(PowerController::get_dynamic_freq_str(6).replace(" GHz", "G").into());
+                        app.set_tick_7_str(PowerController::get_dynamic_freq_str(7).replace(" GHz", "G").into());
+                        app.set_tick_8_str(PowerController::get_dynamic_freq_str(8).replace(" GHz", "G").into());
+                        app.set_tick_9_str(PowerController::get_dynamic_freq_str(9).replace(" GHz", "G").into());
+                        app.set_tick_10_str(PowerController::get_dynamic_freq_str(10).replace(" GHz", "G").into());
+
+                        let telem = TelemetryCollector::collect();
+                        app.set_display_hz_str(telem.display_hz.into());
+                        let hz_str = if new_prof.can_switch_hz {
+                            format!("{}-{}Hz", new_prof.min_refresh_hz, new_prof.max_refresh_hz)
+                        } else {
+                            format!("{}Hz", new_prof.max_refresh_hz)
+                        };
+                        let gpu_info = if new_prof.has_dgpu { &new_prof.dgpu_model } else { "iGPU Only" };
+                        app.set_banner_text(format!("✅ Hardware detected: {} ({} Cores · {} · {})", new_prof.cpu_model, new_prof.cpu_cores, gpu_info, hz_str).into());
                     }
                 });
             });

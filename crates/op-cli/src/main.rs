@@ -95,6 +95,15 @@ enum Commands {
     /// Show CPU temperature and thermal health
     Temp,
 
+    /// Hardware capabilities auto-detection and profile caching
+    Hardware {
+        /// Subcommand: 'probe' or 'status'
+        action: Option<String>,
+        /// Persist the detected profile to disk (/etc/op-workstation/ or ~/.config/op/)
+        #[arg(long)]
+        save: bool,
+    },
+
     /// Show comprehensive real-time telemetry
     Telemetry,
 
@@ -148,6 +157,7 @@ fn main() {
         Some(Commands::Shield { target, action }) => handle_shield(target, action, cli.json),
         Some(Commands::Pcie { target, mode, extra }) => handle_pcie(target, mode, extra, cli.json),
         Some(Commands::Temp) => handle_temp(cli.json),
+        Some(Commands::Hardware { action, save }) => handle_hardware(action, save, cli.json),
         Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
         Some(Commands::Tune) => {
             let report = op_tune::SystemTuner::tune_all();
@@ -540,9 +550,16 @@ fn handle_telemetry(json: bool) {
             telem.power.level.map(|l| l.to_string()).unwrap_or_else(|| "Custom".to_string()),
             telem.power.level_name
         );
-        println!("🎮 NVIDIA GPU      : {} (D3cold 0.0W: {})", telem.gpu.runtime_status, telem.gpu.is_d3cold);
+        let gpu_label = if telem.hardware.has_dgpu {
+            format!("🎮 Discrete GPU    : {} (D3cold 0.0W: {})", telem.gpu.runtime_status, telem.gpu.is_d3cold)
+        } else {
+            "🎮 GPU             : Integrated Graphics Only (0.0W dGPU)".to_string()
+        };
+        println!("{}", gpu_label);
         if let Some(f) = telem.fan {
-            println!("🌪️  Dual Fans      : CPU {} RPM · GPU {} RPM ({}) · {:.1} W", f.cpu_rpm, f.gpu_rpm, f.mode, f.est_power_watts);
+            println!("🌪️  Active Fans    : CPU {} RPM · GPU {} RPM ({}) · {:.1} W", f.cpu_rpm, f.gpu_rpm, f.mode, f.est_power_watts);
+        } else {
+            println!("🌪️  Chassis Cooling: Passive Fanless Chassis (0 RPM)");
         }
         println!(
             "🛡️  Sensors Shield  : Mic {} · Cam {} · Loc {} · BT {}",
@@ -560,6 +577,62 @@ fn handle_telemetry(json: bool) {
             if telem.pcie.iter().find(|d| d.id == "usb").map(|d| d.is_plugged).unwrap_or(false) { "Active" } else { "Autosuspend" }
         );
         println!("══════════════════════════════════════════");
+    }
+}
+
+fn handle_hardware(action: Option<String>, save: bool, json: bool) {
+    let act = action.unwrap_or_else(|| "probe".to_string()).to_lowercase();
+    match act.as_str() {
+        "probe" => {
+            let prof = if save {
+                let p = op_core::HardwareProber::force_reprobe();
+                let is_root = unsafe { libc::geteuid() == 0 };
+                let save_res = op_core::HardwareProber::save_profile(&p, is_root);
+                if !json {
+                    match save_res {
+                        Ok(path) => println!("💾 Saved hardware profile to: {}", path.display()),
+                        Err(e) => eprintln!("⚠️ Could not persist profile: {}", e),
+                    }
+                }
+                p
+            } else {
+                op_core::HardwareProber::force_reprobe()
+            };
+
+            if json {
+                if let Ok(s) = serde_json::to_string_pretty(&prof) {
+                    println!("{}", s);
+                }
+            } else {
+                println!("========================================================");
+                println!("👑 OP HARDWARE PROFILE: {}", prof.system_summary());
+                println!("========================================================");
+                println!("CPU Model          : {}", prof.cpu_model);
+                println!("CPU Cores / Threads: {} / {}", prof.cpu_cores, prof.cpu_threads);
+                println!("CPU Freq Scaling   : {}", if prof.has_cpufreq { format!("{:.2} GHz - {:.2} GHz", prof.min_freq_khz as f64 / 1_000_000.0, prof.max_freq_khz as f64 / 1_000_000.0) } else { "None / Fixed".to_string() });
+                println!("Display Panel      : Mode Count: {}, Switchable: {}", prof.supported_refresh_rates.len(), prof.can_switch_hz);
+                println!("Refresh Rates      : {:?} Hz", prof.supported_refresh_rates);
+                println!("Discrete GPU       : {}", if prof.has_dgpu { format!("{} (Vendor: {})", prof.dgpu_model, prof.dgpu_vendor) } else { "None (iGPU Only)".to_string() });
+                println!("Chassis Cooling    : {}", if prof.has_fans { format!("{} Fans (PWM Control: {})", prof.fan_count, if prof.can_control_pwm { "Available" } else { "BIOS Locked" }) } else { "Passive / Fanless Chassis".to_string() });
+                println!("Battery System     : {}", if prof.has_battery { "Battery Equipped" } else { "Continuous AC Mains (Desktop)" });
+                println!("Operating System   : {} (Kernel: {})", prof.os_pretty_name, prof.kernel_version);
+                println!("Dial Steps (1..10) :");
+                for (i, freq) in prof.dial_frequencies_khz.iter().enumerate() {
+                    println!("  Level {:2}: {:.2} GHz", i + 1, *freq as f64 / 1_000_000.0);
+                }
+                println!("========================================================");
+            }
+        }
+        _ => {
+            let prof = op_core::HardwareProber::get_or_probe();
+            if json {
+                if let Ok(s) = serde_json::to_string_pretty(&prof) {
+                    println!("{}", s);
+                }
+            } else {
+                println!("Hardware Profile: {}", prof.system_summary());
+            }
+        }
     }
 }
 

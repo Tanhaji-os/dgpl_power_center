@@ -158,7 +158,7 @@ impl PowerController {
                     }
                 }
             }
-            if !found_any && Self::find_battery_dir().is_none() {
+            if !found_any && Self::find_battery_dirs().is_empty() {
                 // Desktop or VM without battery power supplies is always plugged in
                 return true;
             }
@@ -168,70 +168,97 @@ impl PowerController {
         false
     }
 
-    /// Discover battery directory dynamically (BAT0, BAT1, etc.)
-    pub fn find_battery_dir() -> Option<std::path::PathBuf> {
+    /// Discover all battery directories dynamically (BAT0, BAT1, etc.)
+    pub fn find_battery_dirs() -> Vec<std::path::PathBuf> {
+        let mut bats = Vec::new();
         let ps_dir = Path::new("/sys/class/power_supply");
         if let Ok(entries) = fs::read_dir(ps_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name_str = name.to_string_lossy();
                 if name_str.starts_with("BAT") {
-                    return Some(entry.path());
+                    bats.push(entry.path());
                 }
             }
         }
-        None
+        bats
     }
 
-    /// Read live battery telemetry with exact Wh energy counters and unit auto-conversion
+    /// Discover primary battery directory dynamically (BAT0, BAT1, etc.)
+    pub fn find_battery_dir() -> Option<std::path::PathBuf> {
+        Self::find_battery_dirs().into_iter().next()
+    }
+
+    /// Read live battery telemetry with exact Wh energy counters, multi-battery summing, and unit auto-conversion
     pub fn get_battery_info() -> (u8, String, f32, f32, f32) {
-        let bat_dir = Self::find_battery_dir().unwrap_or_else(|| std::path::PathBuf::from("/sys/class/power_supply/BAT0"));
-        let capacity = fs::read_to_string(bat_dir.join("capacity"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u8>().ok())
-            .unwrap_or(0);
+        let bat_dirs = Self::find_battery_dirs();
+        if bat_dirs.is_empty() {
+            // Desktop or VM without battery
+            return (100, "AC Mains".to_string(), 0.0, 0.0, 0.0);
+        }
 
-        let status = fs::read_to_string(bat_dir.join("status"))
-            .unwrap_or_else(|_| "Unknown".to_string())
-            .trim()
-            .to_string();
+        let mut total_now_wh = 0.0;
+        let mut total_full_wh = 0.0;
+        let mut total_watts = 0.0;
+        let mut primary_status = "Discharging".to_string();
 
-        let voltage_uv = fs::read_to_string(bat_dir.join("voltage_now"))
-            .ok()
-            .and_then(|s| s.trim().parse::<f32>().ok())
-            .unwrap_or(11_500_000.0);
+        for bat_dir in &bat_dirs {
+            let status = fs::read_to_string(bat_dir.join("status"))
+                .unwrap_or_else(|_| "Unknown".to_string())
+                .trim()
+                .to_string();
+            if status.eq_ignore_ascii_case("charging") {
+                primary_status = "Charging".to_string();
+            } else if status.eq_ignore_ascii_case("full") && primary_status != "Charging" {
+                primary_status = "Full".to_string();
+            }
 
-        // 1. Power draw: try power_now (uW), fallback to current_now (uA) * voltage_now (uV)
-        let watts = if let Ok(val) = fs::read_to_string(bat_dir.join("power_now")) {
-            val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
-        } else if let Ok(val) = fs::read_to_string(bat_dir.join("current_now")) {
-            let current_ua = val.trim().parse::<f32>().unwrap_or(0.0);
-            (current_ua * voltage_uv) / 1_000_000_000_000.0
+            let voltage_uv = fs::read_to_string(bat_dir.join("voltage_now"))
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .unwrap_or(11_500_000.0);
+
+            // Power draw
+            let watts = if let Ok(val) = fs::read_to_string(bat_dir.join("power_now")) {
+                val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+            } else if let Ok(val) = fs::read_to_string(bat_dir.join("current_now")) {
+                let current_ua = val.trim().parse::<f32>().unwrap_or(0.0);
+                (current_ua * voltage_uv) / 1_000_000_000_000.0
+            } else {
+                0.0
+            };
+            total_watts += watts;
+
+            // Remaining energy
+            let energy_now_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_now")) {
+                val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+            } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_now")) {
+                let charge_uah = val.trim().parse::<f32>().unwrap_or(0.0);
+                (charge_uah * voltage_uv) / 1_000_000_000_000.0
+            } else {
+                0.0
+            };
+            total_now_wh += energy_now_wh;
+
+            // Full energy capacity
+            let energy_full_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_full")) {
+                val.trim().parse::<f32>().unwrap_or(43_197_000.0) / 1_000_000.0
+            } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_full")) {
+                let charge_full_uah = val.trim().parse::<f32>().unwrap_or(3_756_000.0);
+                (charge_full_uah * voltage_uv) / 1_000_000_000_000.0
+            } else {
+                43.2
+            };
+            total_full_wh += energy_full_wh;
+        }
+
+        let capacity = if total_full_wh > 0.0 {
+            ((total_now_wh / total_full_wh) * 100.0).clamp(0.0, 100.0).round() as u8
         } else {
-            0.0
+            100
         };
 
-        // 2. Remaining Energy: try energy_now (uWh), fallback to charge_now (uAh) * voltage_now (uV)
-        let energy_now_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_now")) {
-            val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
-        } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_now")) {
-            let charge_uah = val.trim().parse::<f32>().unwrap_or(0.0);
-            (charge_uah * voltage_uv) / 1_000_000_000_000.0
-        } else {
-            0.0
-        };
-
-        // 3. Full Energy Capacity: try energy_full (uWh), fallback to charge_full (uAh) * voltage_now (uV)
-        let energy_full_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_full")) {
-            val.trim().parse::<f32>().unwrap_or(43_197_000.0) / 1_000_000.0
-        } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_full")) {
-            let charge_full_uah = val.trim().parse::<f32>().unwrap_or(3_756_000.0);
-            (charge_full_uah * voltage_uv) / 1_000_000_000_000.0
-        } else {
-            43.2
-        };
-
-        (capacity, status, watts, energy_now_wh, energy_full_wh)
+        (capacity, primary_status, total_watts, total_now_wh, total_full_wh)
     }
 
     /// Read current CPU energy performance preference
@@ -332,7 +359,10 @@ impl PowerController {
             0.0
         };
 
-        let est_end_clock = if ac_online && (battery_percent >= 98 || battery_status.eq_ignore_ascii_case("full")) {
+        let has_battery = crate::hardware::HardwareProber::get_or_probe().has_battery;
+        let est_end_clock = if !has_battery {
+            "Continuous AC Mains".to_string()
+        } else if ac_online && (battery_percent >= 98 || battery_status.eq_ignore_ascii_case("full")) {
             "Fully Charged".to_string()
         } else if discharge_watts <= 0.3 || est_runtime_hours <= 0.0 {
             if ac_online {
@@ -398,6 +428,19 @@ impl PowerController {
         Ok(())
     }
 
+    /// Read calibrated frequency in kHz for dial level (1-10) using dynamic hardware limits
+    pub fn get_dynamic_freq_khz(level: u8) -> u32 {
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        let idx = (level.clamp(1, 10) - 1) as usize;
+        profile.dial_frequencies_khz[idx]
+    }
+
+    /// Read formatted frequency string (e.g. "4.55 GHz" or "1.50 GHz") for dial level
+    pub fn get_dynamic_freq_str(level: u8) -> String {
+        let khz = Self::get_dynamic_freq_khz(level);
+        format!("{:.2} GHz", khz as f32 / 1_000_000.0)
+    }
+
     /// Apply dial level directly to CPU hardware registers and persist mode
     fn apply_dial_hardware(level: u8) -> Result<(), String> {
         if !(1..=10).contains(&level) {
@@ -405,16 +448,22 @@ impl PowerController {
         }
 
         let cfg = &DIAL_CONFIGS[(level - 1) as usize];
-        let freq_str = cfg.freq_khz.to_string();
+        let profile = crate::hardware::HardwareProber::get_or_probe();
 
-        // Write scaling_max_freq and EPP across all available CPU policies
-        let policy_dir = Path::new("/sys/devices/system/cpu/cpufreq");
-        if let Ok(entries) = fs::read_dir(policy_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() && p.file_name().map(|n| n.to_string_lossy().starts_with("policy")).unwrap_or(false) {
-                    let _ = fs::write(p.join("scaling_max_freq"), freq_str.as_bytes());
-                    let _ = fs::write(p.join("energy_performance_preference"), cfg.epp.as_bytes());
+        // Dynamically calibrated target frequency
+        let target_freq = profile.dial_frequencies_khz[(level - 1) as usize];
+        let freq_str = target_freq.to_string();
+
+        // Write scaling_max_freq and EPP across all available CPU policies if cpufreq exists
+        if profile.has_cpufreq {
+            let policy_dir = Path::new("/sys/devices/system/cpu/cpufreq");
+            if let Ok(entries) = fs::read_dir(policy_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() && p.file_name().map(|n| n.to_string_lossy().starts_with("policy")).unwrap_or(false) {
+                        let _ = fs::write(p.join("scaling_max_freq"), freq_str.as_bytes());
+                        let _ = fs::write(p.join("energy_performance_preference"), cfg.epp.as_bytes());
+                    }
                 }
             }
         }

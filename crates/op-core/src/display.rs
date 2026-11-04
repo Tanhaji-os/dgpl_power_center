@@ -142,7 +142,7 @@ impl DisplayController {
         for path in Self::rate_paths() {
             if let Ok(val) = fs::read_to_string(&path) {
                 let t = val.trim();
-                if t == "40" || t == "60" {
+                if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
                     return t.to_string();
                 }
             }
@@ -152,7 +152,7 @@ impl DisplayController {
         Self::query_live_hardware_rate()
     }
 
-    /// Query live hardware refresh rate via kscreen-doctor or xrandr
+    /// Query live hardware refresh rate via kscreen-doctor, drm, or xrandr
     pub fn query_live_hardware_rate() -> String {
         let mut cmd = Command::new("kscreen-doctor");
         cmd.arg("-o");
@@ -161,27 +161,38 @@ impl DisplayController {
         if let Ok(output) = cmd.output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
-                if (line.contains("eDP") || line.contains("1920x1080@") || line.contains("Panel")) && line.contains('*') {
-                    let rate = if line.contains("@40.00*") || line.contains("@40*") {
-                        "40"
-                    } else if line.contains("@60.00*") || line.contains("@60*") {
-                        "60"
-                    } else {
-                        "60"
-                    };
-                    for p in Self::rate_paths() {
-                        let _ = fs::write(p, rate);
+                if line.contains('*') && line.contains('@') {
+                    if let Some(at_pos) = line.find('@') {
+                        let after_at = &line[at_pos + 1..];
+                        let clean_num: String = after_at
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit() || *c == '.')
+                            .collect();
+                        if let Ok(hz_f) = clean_num.parse::<f32>() {
+                            let rounded = hz_f.round() as u32;
+                            if (30..=480).contains(&rounded) {
+                                let rate_str = rounded.to_string();
+                                for p in Self::rate_paths() {
+                                    let _ = fs::write(p, &rate_str);
+                                }
+                                return rate_str;
+                            }
+                        }
                     }
-                    return rate.to_string();
                 }
             }
         }
 
-        // Default to 60Hz
-        "60".to_string()
+        // Default to hardware profile min/max or 60Hz
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        let fallback = profile.min_refresh_hz.to_string();
+        for p in Self::rate_paths() {
+            let _ = fs::write(p, &fallback);
+        }
+        fallback
     }
 
-    /// Read current override setting ("40", "60", or "auto")
+    /// Read current override setting (e.g. "40", "60", "144", or "auto")
     pub fn get_override_setting() -> String {
         for path in Self::override_paths() {
             if let Ok(val) = fs::read_to_string(&path) {
@@ -194,32 +205,51 @@ impl DisplayController {
         "auto".to_string()
     }
 
-    /// Set display refresh rate: "40", "60", or "auto"
+    /// Set display refresh rate: arbitrary rate string (e.g. "40", "60", "144") or "auto"
     /// Uses dynamic panel mode discovery with fallback across desktop environments
     pub fn set_refresh_rate(hz: &str) -> Result<(), String> {
-        let (output_name, mode_60_id, mode_40_id) = Self::probe_panel_modes();
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        let (output_name, mode_max_id, mode_min_id) = Self::probe_panel_modes();
 
-        let (mode_id, effective_hz) = match hz {
-            "40" => (mode_40_id, "40"),
-            "60" => (mode_60_id, "60"),
-            "auto" => {
-                if crate::power::PowerController::is_ac_online() {
-                    (mode_60_id, "60")
-                } else {
-                    (mode_40_id, "40")
-                }
+        let (target_hz_str, mode_id) = if hz == "auto" {
+            let is_ac = crate::power::PowerController::is_ac_online();
+            if is_ac {
+                (profile.max_refresh_hz.to_string(), mode_max_id)
+            } else {
+                (profile.min_refresh_hz.to_string(), mode_min_id)
             }
-            _ => return Err(format!("Unsupported refresh rate '{}'. Must be '40', '60', or 'auto'", hz)),
+        } else if let Ok(parsed_hz) = hz.parse::<u32>() {
+            if !profile.supported_refresh_rates.contains(&parsed_hz) {
+                return Err(format!(
+                    "Unsupported refresh rate '{}Hz'. Available panel rates: {:?}",
+                    parsed_hz, profile.supported_refresh_rates
+                ));
+            }
+            if parsed_hz == profile.min_refresh_hz {
+                (profile.min_refresh_hz.to_string(), mode_min_id)
+            } else {
+                (parsed_hz.to_string(), mode_max_id)
+            }
+        } else {
+            return Err(format!("Invalid refresh rate '{}'. Must be a supported numeric rate or 'auto'", hz));
         };
+
+        let effective_hz = target_hz_str;
 
         let persist_state = || {
             for p in Self::override_paths() {
                 let _ = fs::write(p, hz);
             }
             for p in Self::rate_paths() {
-                let _ = fs::write(p, effective_hz);
+                let _ = fs::write(p, &effective_hz);
             }
         };
+
+        // If screen cannot switch rates (fixed panel or single mode), persist and succeed without error
+        if !profile.can_switch_hz {
+            persist_state();
+            return Ok(());
+        }
 
         // 1. Try kscreen-doctor (KDE Plasma)
         let mut cmd = Command::new("kscreen-doctor");
@@ -257,7 +287,7 @@ impl DisplayController {
         // 3. Try xrandr (X11)
         let mut x_cmd = Command::new("xrandr");
         Self::configure_env(&mut x_cmd);
-        x_cmd.args(["--output", &output_name, "-r", effective_hz]);
+        x_cmd.args(["--output", &output_name, "-r", &effective_hz]);
         if let Ok(s) = x_cmd.status() {
             if s.success() {
                 persist_state();
