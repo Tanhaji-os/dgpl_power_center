@@ -4,10 +4,15 @@ use op_core::{
 };
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Instant;
+
+// Hardware test mutex to serialize host hardware mutation across parallel test threads
+static HARDWARE_MUTEX: Mutex<()> = Mutex::new(());
 
 #[test]
 fn test_dimension_1_boundary_and_negative() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // 1. Invalid power levels outside 1..=10 must return Err
     assert!(PowerController::set_dial(0).is_err(), "Level 0 must fail");
     assert!(PowerController::set_dial(11).is_err(), "Level 11 must fail");
@@ -23,6 +28,7 @@ fn test_dimension_1_boundary_and_negative() {
 
 #[test]
 fn test_dimension_2_idempotency() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // Idempotency: f(f(x)) == f(x)
     // 1. Dial level 5 set twice
     let res1 = PowerController::set_dial(5);
@@ -48,6 +54,7 @@ fn test_dimension_2_idempotency() {
 
 #[test]
 fn test_dimension_3_dynamic_hardware_discovery() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // 1. Embedded panel mode probe
     let (output_name, mode_max, mode_min, res) = DisplayController::probe_panel_modes();
     println!("Probed Panel: Output={}, ModeMax={}, ModeMin={}, Res={}", output_name, mode_max, mode_min, res);
@@ -96,6 +103,7 @@ fn test_dimension_3_dynamic_hardware_discovery() {
 
 #[test]
 fn test_dimension_4_persistence_sync() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     let rt = op_core::get_runtime_dir();
     let _ = PowerController::set_dial(6);
     let user_mode = fs::read_to_string(rt.join("op-power-mode")).expect("Must read user mode file");
@@ -122,6 +130,7 @@ fn test_dimension_4_persistence_sync() {
 
 #[test]
 fn test_dimension_5_telemetry_performance_benchmark() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // Settle system after display switches
     std::thread::sleep(std::time::Duration::from_millis(150));
     // Warm-up initial hardware cache
@@ -140,6 +149,7 @@ fn test_dimension_5_telemetry_performance_benchmark() {
 
 #[test]
 fn test_dimension_6_sensors_shield() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // Preserve user's original policies before testing
     let orig_mic = SensorController::read_policy("mic", "disabled");
     let orig_cam = SensorController::read_policy("camera", "disabled");
@@ -209,6 +219,7 @@ fn test_dimension_6_sensors_shield() {
 
 #[test]
 fn test_dimension_7_pcie_granular() {
+    let _guard = HARDWARE_MUTEX.lock().unwrap();
     // Preserve user's original PCIe policies before testing
     let orig_eth = PcieController::read_policy("eth", "auto_plug");
     let orig_sd = PcieController::read_policy("sd", "auto_plug");
