@@ -226,6 +226,11 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             app.set_system_summary_str(hw.system_summary().into());
             app.set_has_battery(hw.has_battery);
             app.set_has_cpufreq(hw.has_cpufreq);
+            app.set_has_eth(hw.has_eth);
+            app.set_eth_name_str(hw.eth_name.clone().into());
+            app.set_has_wifi(hw.has_wifi);
+            app.set_wifi_name_str(hw.wifi_name.clone().into());
+            app.set_has_sd(hw.has_sd);
             app.set_has_dgpu(hw.has_dgpu);
             app.set_dgpu_model_str(hw.dgpu_model.clone().into());
             let gpu_title = if hw.has_dgpu {
@@ -682,6 +687,11 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                         app.set_system_summary_str(new_prof.system_summary().into());
                         app.set_has_battery(new_prof.has_battery);
                         app.set_has_cpufreq(new_prof.has_cpufreq);
+                        app.set_has_eth(new_prof.has_eth);
+                        app.set_eth_name_str(new_prof.eth_name.clone().into());
+                        app.set_has_wifi(new_prof.has_wifi);
+                        app.set_wifi_name_str(new_prof.wifi_name.clone().into());
+                        app.set_has_sd(new_prof.has_sd);
                         app.set_has_dgpu(new_prof.has_dgpu);
                         app.set_dgpu_model_str(new_prof.dgpu_model.clone().into());
                         let gpu_title = if new_prof.has_dgpu {

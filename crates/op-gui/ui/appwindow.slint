@@ -277,10 +277,15 @@ export component AppWindow inherits Window {
     in-out property <string> bluetooth_policy: "disabled";
 
     // PCIe Devices Properties
+    in-out property <bool> has_eth: true;
+    in-out property <string> eth_name_str: "Ethernet";
     in-out property <string> eth_status: "No Cable (D3hot 0W)";
     in-out property <string> eth_policy: "auto_plug";
+    in-out property <bool> has_sd: false;
     in-out property <string> sd_status: "Standby (Active on Insert)";
     in-out property <string> sd_policy: "auto_plug";
+    in-out property <bool> has_wifi: true;
+    in-out property <string> wifi_name_str: "Wi-Fi";
     in-out property <string> wifi_status: "PowerSave: On";
     in-out property <string> wifi_policy: "auto_plug";
     in-out property <string> gpu_pcie_status: "D3cold 0.0W";
@@ -982,10 +987,10 @@ export component AppWindow inherits Window {
                         }
 
                         // Ethernet
-                        HorizontalLayout {
+                        if root.has_eth : HorizontalLayout {
                             spacing: 8px;
                             Text {
-                                text: "🌐 Eth (eno1):";
+                                text: "🌐 " + root.eth_name_str + ":";
                                 font-size: 11px;
                                 font-weight: 700;
                                 color: #8c96b5;
@@ -1019,7 +1024,7 @@ export component AppWindow inherits Window {
                         }
 
                         // SD Card Reader
-                        HorizontalLayout {
+                        if root.has_sd : HorizontalLayout {
                             spacing: 8px;
                             Text {
                                 text: "💾 SD Card:";
@@ -1049,11 +1054,11 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Wi-Fi 6
-                        HorizontalLayout {
+                        // Wi-Fi
+                        if root.has_wifi : HorizontalLayout {
                             spacing: 8px;
                             Text {
-                                text: "📶 Wi-Fi 6:";
+                                text: "📶 " + root.wifi_name_str + ":";
                                 font-size: 11px;
                                 font-weight: 700;
                                 color: #8c96b5;

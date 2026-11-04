@@ -240,14 +240,18 @@ impl PowerController {
             };
             total_now_wh += energy_now_wh;
 
-            // Full energy capacity
-            let energy_full_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_full")) {
-                val.trim().parse::<f32>().unwrap_or(43_197_000.0) / 1_000_000.0
-            } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_full")) {
-                let charge_full_uah = val.trim().parse::<f32>().unwrap_or(3_756_000.0);
+            // Full energy capacity (energy_full, energy_full_design, charge_full, charge_full_design)
+            let energy_full_wh = if let Ok(val) = fs::read_to_string(bat_dir.join("energy_full"))
+                .or_else(|_| fs::read_to_string(bat_dir.join("energy_full_design")))
+            {
+                val.trim().parse::<f32>().unwrap_or(0.0) / 1_000_000.0
+            } else if let Ok(val) = fs::read_to_string(bat_dir.join("charge_full"))
+                .or_else(|_| fs::read_to_string(bat_dir.join("charge_full_design")))
+            {
+                let charge_full_uah = val.trim().parse::<f32>().unwrap_or(0.0);
                 (charge_full_uah * voltage_uv) / 1_000_000_000_000.0
             } else {
-                43.2
+                energy_now_wh
             };
             total_full_wh += energy_full_wh;
         }
@@ -305,29 +309,18 @@ impl PowerController {
 
         // 2. Hardware fallback when no persisted state exists (e.g. cold boot)
         let max_khz = fs::read_to_string("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq")
+            .or_else(|_| fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"))
             .ok()?
             .trim()
             .parse::<u32>()
             .ok()?;
-        let cur_epp = Self::get_current_epp();
 
-        if max_khz >= 3300000 {
-            if cur_epp == "performance" {
-                return Some(10);
-            } else if cur_epp == "balance_performance" {
-                return Some(7);
-            } else {
-                return Some(6);
-            }
-        }
+        let profile = crate::hardware::HardwareProber::get_or_probe();
+        let closest_idx = (0..10).min_by_key(|&i| {
+            (profile.dial_frequencies_khz[i] as i64 - max_khz as i64).abs()
+        }).unwrap_or(4);
 
-        for cfg in DIAL_CONFIGS.iter().take(5) {
-            if (cfg.freq_khz as i64 - max_khz as i64).abs() < 80000 {
-                return Some(cfg.level);
-            }
-        }
-
-        Some(5)
+        Some((closest_idx + 1) as u8)
     }
 
     /// Read full power status
@@ -452,17 +445,50 @@ impl PowerController {
 
         // Dynamically calibrated target frequency
         let target_freq = profile.dial_frequencies_khz[(level - 1) as usize];
-        let freq_str = target_freq.to_string();
 
-        // Write scaling_max_freq and EPP across all available CPU policies if cpufreq exists
+        // Write scaling_max_freq and EPP across all available CPU policies/cores if cpufreq exists
         if profile.has_cpufreq {
             let policy_dir = Path::new("/sys/devices/system/cpu/cpufreq");
+            let mut found_policy = false;
             if let Ok(entries) = fs::read_dir(policy_dir) {
                 for entry in entries.flatten() {
                     let p = entry.path();
                     if p.is_dir() && p.file_name().map(|n| n.to_string_lossy().starts_with("policy")).unwrap_or(false) {
-                        let _ = fs::write(p.join("scaling_max_freq"), freq_str.as_bytes());
-                        let _ = fs::write(p.join("energy_performance_preference"), cfg.epp.as_bytes());
+                        found_policy = true;
+                        // Clamp target frequency to individual core hardware limit (protects hybrid P/E cores)
+                        let core_max = fs::read_to_string(p.join("cpuinfo_max_freq"))
+                            .ok()
+                            .and_then(|s| s.trim().parse::<u32>().ok())
+                            .unwrap_or(target_freq);
+                        let eff_freq = target_freq.min(core_max);
+
+                        let _ = fs::write(p.join("scaling_max_freq"), eff_freq.to_string().as_bytes());
+                        let epp_path = p.join("energy_performance_preference");
+                        if epp_path.exists() {
+                            let _ = fs::write(epp_path, cfg.epp.as_bytes());
+                        }
+                    }
+                }
+            }
+
+            // Fallback for kernels using /sys/devices/system/cpu/cpu*/cpufreq directly
+            if !found_policy {
+                for i in 0..256 {
+                    let p = std::path::PathBuf::from(format!("/sys/devices/system/cpu/cpu{}/cpufreq", i));
+                    if !p.exists() {
+                        if i > 0 { break; }
+                        continue;
+                    }
+                    let core_max = fs::read_to_string(p.join("cpuinfo_max_freq"))
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u32>().ok())
+                        .unwrap_or(target_freq);
+                    let eff_freq = target_freq.min(core_max);
+
+                    let _ = fs::write(p.join("scaling_max_freq"), eff_freq.to_string().as_bytes());
+                    let epp_path = p.join("energy_performance_preference");
+                    if epp_path.exists() {
+                        let _ = fs::write(epp_path, cfg.epp.as_bytes());
                     }
                 }
             }

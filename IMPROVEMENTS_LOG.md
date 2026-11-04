@@ -1,6 +1,36 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-04] Workstation Cockpit v3.1: Critical Edge-Case Resiliency & Complete Hardware Dynamism
+- **Per-Core Hybrid P/E Core Clamping (`crates/op-core/src/power.rs`)**:
+  - Addressed Linux kernel `EINVAL` errors on Intel 12th–14th Gen and AMD hybrid architectures when writing peak package frequencies (e.g. 5.2 GHz) to E-cores whose hardware ceiling is lower (e.g. 3.8 GHz).
+  - Implemented per-core clamping: reads each core/policy's `cpuinfo_max_freq` and clamps `effective_freq = target_freq.min(core_max)`.
+  - Added dual-path fallback supporting both `/sys/devices/system/cpu/cpufreq/policy*` and `/sys/devices/system/cpu/cpu*/cpufreq`.
+- **Dynamic PCIe Device Discovery & Zero Phantom Devices (`crates/op-core/src/pcie.rs`)**:
+  - Removed all hardcoded network interfaces (`eno1`, `wlo1`), PCI BDFs (`0000:02:00.0`, `0000:03:00.0`, `0000:04:00.0`), and USB controller arrays.
+  - Implemented `find_eth_device()`, `find_wifi_device()`, `find_sd_device()`, and `find_usb_controllers()`:
+    - Scans `/sys/class/net/*` dynamically for physical Ethernet and Wi-Fi (`wireless`/`phy80211` flags), resolving their canonical PCI BDF and driver symlinks.
+    - Scans `/sys/bus/pci/devices/*` for SD card readers (classes `0xff00` / `0x0805`) and USB host controllers (class `0x0c03`).
+    - `list_devices()` now reports strictly physical, detected hardware (0 phantom devices on ultrabooks without Ethernet or desktops without Wi-Fi/SD).
+- **Multi-Vendor & Authentic GPU Model Resolution (`crates/op-core/src/hardware.rs`, `crates/op-core/src/gpu.rs`)**:
+  - Eradicated static `"NVIDIA RTX 2050 Mobile"` string assignment.
+  - Implemented `resolve_gpu_model()`:
+    - Queries `/proc/driver/nvidia/gpus/*/information` for exact NVIDIA branding (`Model: NVIDIA GeForce RTX 2050`).
+    - Executes `lspci -s <bdf>` and extracts bracketed marketing designations (`[GeForce RTX 2050]`, `[Radeon 680M]`, `[Intel Arc A770]`).
+    - Seamlessly supports AMD Radeon discrete GPUs (`0x1002`) and Intel Arc discrete GPUs (`0x8086`) with proper `power/control` runtime paths.
+- **Dynamic Battery Capacity & Depletion Geometry (`crates/op-core/src/power.rs`)**:
+  - Completely eradicated hardcoded battery fallback numbers (`43_197_000.0`, `3_756_000.0`, `43.2 Wh`).
+  - Probes `energy_full` -> `energy_full_design` -> `charge_full` -> `charge_full_design` across all `/sys/class/power_supply/BAT*` entries.
+  - Dynamically calculates exact battery watt-hours (`44.5 Wh` on user system) and guards all depletion/charge time calculations against division by zero.
+- **DRM External Monitor Fallback Guard (`crates/op-core/src/hardware.rs`)**:
+  - Corrected DRM sysfs fallback: standard external HDMI and DisplayPort monitors default strictly to `60` Hz, only allowing `40` Hz when the panel is physically identified as an embedded panel (`eDP` / `LVDS`).
+- **Dynamic Liquid-Glass Slint UI Adaptation (`crates/op-gui/ui/appwindow.slint`, `crates/op-gui/src/lib.rs`)**:
+  - Wired `has_eth`, `eth_name_str`, `has_wifi`, `wifi_name_str`, `has_sd` into Slint reactive properties.
+  - Dynamically hides Ethernet, Wi-Fi, or SD card rows when hardware is absent on the host motherboard.
+  - Updated action labels to use dynamic interface names (`🌐 Eth (eno1):`, `📶 Wi-Fi (wlo1):`).
+
+---
+
 ## [2026-11-04] Workstation Cockpit v3.0: 100% Dynamic Hardware Adaptation & Complete Hardcoding Eradication
 - **Eradication of Hardcoded Assumptions**:
   - Removed all hardcoded CPU frequencies (`1.50 GHz - 4.55 GHz` -> dynamic sysfs discovery from `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_{min,max}_freq` and package-wide limit calculation with 10 interpolated dial steps).

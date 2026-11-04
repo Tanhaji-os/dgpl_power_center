@@ -67,7 +67,14 @@ impl GpuController {
     /// Check if a discrete GPU is physically present on the PCI bus
     pub fn is_device_present() -> bool {
         let profile = crate::hardware::HardwareProber::get_or_probe();
-        profile.has_dgpu && Self::find_nvidia_pci_dir().exists()
+        if !profile.has_dgpu {
+            return false;
+        }
+        if let Some(ref pci_path) = profile.dgpu_pci_path {
+            Path::new(pci_path).exists()
+        } else {
+            Self::find_nvidia_pci_dir().exists()
+        }
     }
 
     /// Read raw PCIe runtime power status without waking the GPU
@@ -160,40 +167,48 @@ impl GpuController {
             return Ok(());
         }
 
-        // Enforce auto power control on both GPU core and GPU audio controller
-        let vga_dir = Self::find_nvidia_pci_dir();
+        let vga_dir = profile.dgpu_pci_path
+            .map(PathBuf::from)
+            .unwrap_or_else(Self::find_nvidia_pci_dir);
         let audio_dir = Self::find_nvidia_audio_pci_dir();
+
         let _ = fs::write(vga_dir.join("power/control"), "auto");
-        let _ = fs::write(audio_dir.join("power/control"), "auto");
+        if audio_dir.exists() {
+            let _ = fs::write(audio_dir.join("power/control"), "auto");
+        }
 
         // Display servers and system daemons are strictly immune
         // 1. Terminate Flatpak mission center root and process group
         let _ = Command::new("flatpak").args(["kill", "io.missioncenter.MissionCenter"]).status();
         let _ = Command::new("pkill").args(["-9", "-f", "missioncenter"]).status();
 
-        // 2. Scan remaining processes on /dev/nvidia*
-        let protected = [
-            "kwin", "kwin_wayland", "Xorg", "Xwayland", "sddm", "systemd",
-            "dbus-broker", "dbus-daemon", "plasmashell", "antigravity", "antigravity-ide"
-        ];
+        // 2. Scan remaining processes on /dev/nvidia* only if vendor is nvidia
+        if profile.dgpu_vendor == "nvidia" {
+            let protected = [
+                "kwin", "kwin_wayland", "Xorg", "Xwayland", "sddm", "systemd",
+                "dbus-broker", "dbus-daemon", "plasmashell", "antigravity", "antigravity-ide"
+            ];
 
-        if let Ok(output) = Command::new("fuser").args(["/dev/nvidia0", "/dev/nvidiactl"]).output() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for pid_str in stdout.split_whitespace() {
-                let pid = pid_str.trim();
-                if let Ok(comm) = fs::read_to_string(format!("/proc/{}/comm", pid)) {
-                    let comm_clean = comm.trim();
-                    if protected.contains(&comm_clean) {
-                        continue;
+            if let Ok(output) = Command::new("fuser").args(["/dev/nvidia0", "/dev/nvidiactl"]).output() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                for pid_str in stdout.split_whitespace() {
+                    let pid = pid_str.trim();
+                    if let Ok(comm) = fs::read_to_string(format!("/proc/{}/comm", pid)) {
+                        let comm_clean = comm.trim();
+                        if protected.contains(&comm_clean) {
+                            continue;
+                        }
+                        let _ = Command::new("kill").args(["-15", pid]).status();
                     }
-                    let _ = Command::new("kill").args(["-15", pid]).status();
                 }
             }
         }
 
         // Re-affirm auto after terminating blocking processes
         let _ = fs::write(vga_dir.join("power/control"), "auto");
-        let _ = fs::write(audio_dir.join("power/control"), "auto");
+        if audio_dir.exists() {
+            let _ = fs::write(audio_dir.join("power/control"), "auto");
+        }
 
         Ok(())
     }

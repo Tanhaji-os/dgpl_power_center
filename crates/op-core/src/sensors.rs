@@ -146,9 +146,25 @@ impl SensorController {
                 }
             }
         }
+        // If no interfaces currently bound, scan USB devices for video interface class (0x0e)
         if interfaces.is_empty() {
-            interfaces.push("1-3:1.0".to_string());
-            interfaces.push("1-3:1.1".to_string());
+            if let Ok(entries) = fs::read_dir("/sys/bus/usb/devices") {
+                for entry in entries.flatten() {
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname.contains(':') {
+                        let class_file = entry.path().join("bInterfaceClass");
+                        if let Ok(cls) = fs::read_to_string(class_file) {
+                            if cls.trim() == "0e" {
+                                interfaces.push(fname);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if interfaces.is_empty() {
+            return Ok(());
         }
 
         let target_path = if kill { unbind_path } else { bind_path };

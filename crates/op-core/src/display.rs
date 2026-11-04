@@ -77,11 +77,16 @@ impl DisplayController {
         cmd.env("LANG", "C.UTF-8");
     }
 
-    /// Dynamically discover the primary embedded panel output name and mode IDs
-    pub fn probe_panel_modes() -> (String, String, String) {
+    /// Dynamically discover the primary embedded panel output name, mode IDs, and native resolution
+    pub fn probe_panel_modes() -> (String, String, String, String) {
+        let profile = crate::hardware::HardwareProber::get_or_probe();
         let mut output_name = "eDP-1".to_string();
-        let mut mode_60 = "1".to_string();
-        let mut mode_40 = "2".to_string();
+        let mut mode_max = "1".to_string();
+        let mut mode_min = "2".to_string();
+        let mut resolution = "1920x1080".to_string();
+
+        let max_hz = profile.max_refresh_hz;
+        let min_hz = profile.min_refresh_hz;
 
         // 1. Try kscreen-doctor (KDE Plasma)
         let mut cmd = Command::new("kscreen-doctor");
@@ -102,19 +107,36 @@ impl DisplayController {
                     }
                 }
                 if in_panel && line.contains("Modes:") {
+                    let mut found_native = false;
                     for token in line.split_whitespace() {
                         if let Some((id_str, res_str)) = token.split_once(':') {
-                            if res_str.contains("@60") {
-                                mode_60 = id_str.to_string();
-                            } else if res_str.contains("@40") {
-                                mode_40 = id_str.to_string();
+                            if let Some(at_pos) = res_str.find('@') {
+                                let res = &res_str[..at_pos];
+                                if !found_native {
+                                    resolution = res.to_string();
+                                    found_native = true;
+                                }
+                                // Only match refresh rate on native panel resolution
+                                if res == resolution {
+                                    let after_at = &res_str[at_pos + 1..];
+                                    let clean_hz: String = after_at.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                                    if let Ok(hz_f) = clean_hz.parse::<f32>() {
+                                        let r_hz = hz_f.round() as u32;
+                                        if r_hz == max_hz {
+                                            mode_max = id_str.to_string();
+                                        }
+                                        if r_hz == min_hz {
+                                            mode_min = id_str.to_string();
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            if !output_name.is_empty() && !mode_60.is_empty() {
-                return (output_name, mode_60, mode_40);
+            if !output_name.is_empty() && (!mode_max.is_empty() || !mode_min.is_empty()) {
+                return (output_name, mode_max, mode_min, resolution);
             }
         }
 
@@ -134,7 +156,7 @@ impl DisplayController {
             }
         }
 
-        (output_name, mode_60, mode_40)
+        (output_name, mode_max, mode_min, resolution)
     }
 
     /// Read refresh rate: fast-path via cached runtime file (<10µs), auto-probes kscreen-doctor if missing
@@ -209,7 +231,7 @@ impl DisplayController {
     /// Uses dynamic panel mode discovery with fallback across desktop environments
     pub fn set_refresh_rate(hz: &str) -> Result<(), String> {
         let profile = crate::hardware::HardwareProber::get_or_probe();
-        let (output_name, mode_max_id, mode_min_id) = Self::probe_panel_modes();
+        let (output_name, mode_max_id, mode_min_id, native_res) = Self::probe_panel_modes();
 
         let (target_hz_str, mode_id) = if hz == "auto" {
             let is_ac = crate::power::PowerController::is_ac_online();
@@ -276,7 +298,7 @@ impl DisplayController {
         // 2. Try wlr-randr (wlroots / Hyprland / Sway)
         let mut wlr_cmd = Command::new("wlr-randr");
         Self::configure_env(&mut wlr_cmd);
-        wlr_cmd.args(["--output", &output_name, "--custom-mode", &format!("1920x1080@{}Hz", effective_hz)]);
+        wlr_cmd.args(["--output", &output_name, "--custom-mode", &format!("{}@{}Hz", native_res, effective_hz)]);
         if let Ok(s) = wlr_cmd.status() {
             if s.success() {
                 persist_state();

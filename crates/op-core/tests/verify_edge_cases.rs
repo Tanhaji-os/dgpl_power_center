@@ -14,7 +14,9 @@ fn test_dimension_1_boundary_and_negative() {
     assert!(PowerController::set_dial(255).is_err(), "Level 255 must fail");
 
     // 2. Invalid display refresh rates must return Err
-    assert!(DisplayController::set_refresh_rate("120").is_err(), "120Hz must fail");
+    let hw = op_core::HardwareProber::get_or_probe();
+    let invalid_hz = (hw.max_refresh_hz + 999).to_string();
+    assert!(DisplayController::set_refresh_rate(&invalid_hz).is_err(), "Invalid Hz must fail");
     assert!(DisplayController::set_refresh_rate("invalid").is_err(), "Invalid string must fail");
     assert!(DisplayController::set_refresh_rate("").is_err(), "Empty string must fail");
 }
@@ -47,11 +49,12 @@ fn test_dimension_2_idempotency() {
 #[test]
 fn test_dimension_3_dynamic_hardware_discovery() {
     // 1. Embedded panel mode probe
-    let (output_name, mode_60, mode_40) = DisplayController::probe_panel_modes();
-    println!("Probed Panel: Output={}, Mode60={}, Mode40={}", output_name, mode_60, mode_40);
+    let (output_name, mode_max, mode_min, res) = DisplayController::probe_panel_modes();
+    println!("Probed Panel: Output={}, ModeMax={}, ModeMin={}, Res={}", output_name, mode_max, mode_min, res);
     assert!(!output_name.is_empty(), "Panel output name must not be empty");
-    assert!(!mode_60.is_empty(), "Mode 60 ID must not be empty");
-    assert!(!mode_40.is_empty(), "Mode 40 ID must not be empty");
+    assert!(!mode_max.is_empty(), "Mode Max ID must not be empty");
+    assert!(!mode_min.is_empty(), "Mode Min ID must not be empty");
+    assert!(!res.is_empty(), "Native panel resolution must not be empty");
 
     // 2. Battery directory discovery
     let bat_dir = PowerController::find_battery_dir();

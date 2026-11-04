@@ -47,6 +47,13 @@ pub struct HardwareProfile {
     pub has_battery: bool,
     pub battery_count: usize,
     pub total_design_wh: f32,
+
+    // Peripherals & Interfaces
+    pub has_eth: bool,
+    pub eth_name: String,
+    pub has_wifi: bool,
+    pub wifi_name: String,
+    pub has_sd: bool,
 }
 
 impl HardwareProfile {
@@ -100,6 +107,11 @@ impl Default for HardwareProfile {
             has_battery: true,
             battery_count: 1,
             total_design_wh: 40.5,
+            has_eth: true,
+            eth_name: "Ethernet".to_string(),
+            has_wifi: true,
+            wifi_name: "Wi-Fi".to_string(),
+            has_sd: false,
         }
     }
 }
@@ -139,6 +151,7 @@ impl HardwareProber {
         let gpu_caps = Self::probe_gpus();
         let cooling_caps = Self::probe_cooling();
         let battery_caps = Self::probe_battery();
+        let peripheral_caps = Self::probe_peripherals();
 
         HardwareProfile {
             cpu_model,
@@ -174,6 +187,12 @@ impl HardwareProber {
             has_battery: battery_caps.0,
             battery_count: battery_caps.1,
             total_design_wh: battery_caps.2,
+
+            has_eth: peripheral_caps.0,
+            eth_name: peripheral_caps.1,
+            has_wifi: peripheral_caps.2,
+            wifi_name: peripheral_caps.3,
+            has_sd: peripheral_caps.4,
         }
     }
 
@@ -233,31 +252,40 @@ impl HardwareProber {
         let mut min_freq: Option<u32> = None;
         let mut max_freq: Option<u32> = None;
 
-        // Iterate across all CPU cores to capture true package limits (handles P/E hybrid cores)
-        for i in 0..128 {
+        // Iterate across all CPU cores & policies to capture true package limits (handles P/E hybrid cores & VMs)
+        for i in 0..256 {
             let core_dir = PathBuf::from(format!("/sys/devices/system/cpu/cpu{}/cpufreq", i));
-            if !core_dir.exists() {
+            let policy_dir = PathBuf::from(format!("/sys/devices/system/cpu/cpufreq/policy{}", i));
+            let active_dir = if core_dir.exists() {
+                Some(core_dir)
+            } else if policy_dir.exists() {
+                Some(policy_dir)
+            } else {
+                None
+            };
+
+            if let Some(dir) = active_dir {
+                // Probe core max freq
+                let cur_max = fs::read_to_string(dir.join("cpuinfo_max_freq"))
+                    .or_else(|_| fs::read_to_string(dir.join("scaling_max_freq")))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok());
+
+                if let Some(m) = cur_max {
+                    max_freq = Some(max_freq.map_or(m, |prev| prev.max(m)));
+                }
+
+                // Probe core min freq
+                let cur_min = fs::read_to_string(dir.join("cpuinfo_min_freq"))
+                    .or_else(|_| fs::read_to_string(dir.join("scaling_min_freq")))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok());
+
+                if let Some(m) = cur_min {
+                    min_freq = Some(min_freq.map_or(m, |prev| prev.min(m)));
+                }
+            } else if i > 0 && min_freq.is_some() {
                 break;
-            }
-
-            // Probe core max freq
-            let cur_max = fs::read_to_string(core_dir.join("cpuinfo_max_freq"))
-                .or_else(|_| fs::read_to_string(core_dir.join("scaling_max_freq")))
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok());
-
-            if let Some(m) = cur_max {
-                max_freq = Some(max_freq.map_or(m, |prev| prev.max(m)));
-            }
-
-            // Probe core min freq
-            let cur_min = fs::read_to_string(core_dir.join("cpuinfo_min_freq"))
-                .or_else(|_| fs::read_to_string(core_dir.join("scaling_min_freq")))
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok());
-
-            if let Some(m) = cur_min {
-                min_freq = Some(min_freq.map_or(m, |prev| prev.min(m)));
             }
         }
 
@@ -275,6 +303,7 @@ impl HardwareProber {
         }
 
         let gov = fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+            .or_else(|_| fs::read_to_string("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"))
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| "powersave".to_string());
 
@@ -333,17 +362,21 @@ impl HardwareProber {
 
         // 2. Fallback to DRM sysfs if rates_set is empty
         if rates_set.is_empty() {
+            let mut is_embedded = false;
             if let Ok(entries) = fs::read_dir("/sys/class/drm") {
                 for entry in entries.flatten() {
                     let p = entry.path();
                     let name = entry.file_name();
                     let name_str = name.to_string_lossy();
-                    if name_str.starts_with("card") && (name_str.contains("-eDP") || name_str.contains("-HDMI") || name_str.contains("-DP")) {
+                    if name_str.starts_with("card") && (name_str.contains("-eDP") || name_str.contains("-HDMI") || name_str.contains("-DP") || name_str.contains("-LVDS")) {
                         let status_file = p.join("status");
                         if let Ok(st) = fs::read_to_string(&status_file) {
                             if st.trim() == "connected" {
                                 if let Some(dash_pos) = name_str.find('-') {
                                     output_name = name_str[dash_pos + 1..].to_string();
+                                    if output_name.starts_with("eDP") || output_name.starts_with("LVDS") {
+                                        is_embedded = true;
+                                    }
                                 }
                                 break;
                             }
@@ -351,8 +384,10 @@ impl HardwareProber {
                     }
                 }
             }
-            // Conservative fallback rates
-            rates_set.insert(40);
+            // Conservative fallback rates: 60Hz default; 40Hz only for embedded laptop panels
+            if is_embedded || output_name.starts_with("eDP") || output_name.starts_with("LVDS") {
+                rates_set.insert(40);
+            }
             rates_set.insert(60);
         }
 
@@ -362,6 +397,71 @@ impl HardwareProber {
         let can_switch = supported_rates.len() > 1;
 
         (output_name, supported_rates, min_hz, max_hz, can_switch)
+    }
+
+    fn resolve_gpu_model(bdf: &str, vendor: &str, is_dgpu: bool) -> String {
+        // 1. Try reading NVIDIA driver GPU info directly if NVIDIA
+        if vendor == "0x10de" {
+            if let Ok(entries) = fs::read_dir("/proc/driver/nvidia/gpus") {
+                for entry in entries.flatten() {
+                    let info_path = entry.path().join("information");
+                    if let Ok(content) = fs::read_to_string(info_path) {
+                        for line in content.lines() {
+                            if line.starts_with("Model:") {
+                                if let Some(pos) = line.find(':') {
+                                    let model = line[pos + 1..].trim();
+                                    if !model.is_empty() {
+                                        return model.to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Try lspci -s <bdf>
+        let clean_bdf = bdf.trim_start_matches("0000:");
+        let mut cmd = Command::new("lspci");
+        cmd.args(["-s", clean_bdf]);
+        if let Ok(output) = cmd.output() {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout);
+                if let Some(line) = s.lines().next() {
+                    if let (Some(b_start), Some(b_end)) = (line.rfind('['), line.rfind(']')) {
+                        if b_end > b_start {
+                            let bracket_name = &line[b_start + 1..b_end];
+                            if vendor == "0x10de" && !bracket_name.to_lowercase().contains("nvidia") {
+                                return format!("NVIDIA {}", bracket_name);
+                            } else if vendor == "0x1002" && !bracket_name.to_lowercase().contains("amd") && !bracket_name.to_lowercase().contains("radeon") {
+                                return format!("AMD Radeon {}", bracket_name);
+                            } else if vendor == "0x8086" && !bracket_name.to_lowercase().contains("intel") {
+                                return format!("Intel {}", bracket_name);
+                            }
+                            return bracket_name.to_string();
+                        }
+                    }
+                    if let Some(pos) = line.find(':') {
+                        let after_first = &line[pos + 1..];
+                        if let Some(pos2) = after_first.find(':') {
+                            let raw_name = after_first[pos2 + 1..].trim();
+                            if !raw_name.is_empty() {
+                                return raw_name.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Dynamic vendor fallback
+        match vendor {
+            "0x10de" => "NVIDIA Discrete GPU".to_string(),
+            "0x1002" => if is_dgpu { "AMD Radeon Discrete GPU".to_string() } else { "AMD Radeon Graphics".to_string() },
+            "0x8086" => if is_dgpu { "Intel Arc Discrete GPU".to_string() } else { "Intel Graphics".to_string() },
+            _ => if is_dgpu { "Discrete Graphics".to_string() } else { "Integrated Graphics".to_string() },
+        }
     }
 
     fn probe_gpus() -> (String, bool, String, String, Option<String>) {
@@ -387,32 +487,33 @@ impl HardwareProber {
                             .map(|s| s.trim() == "1")
                             .unwrap_or(false);
 
+                        let bdf = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let dev_path_str = p.to_string_lossy().to_string();
 
                         if vendor == "0x10de" {
                             // NVIDIA Discrete GPU
                             dgpu_found = true;
                             dgpu_vendor = "nvidia".to_string();
-                            dgpu_model = "NVIDIA GeForce RTX 2050 Mobile".to_string();
+                            dgpu_model = Self::resolve_gpu_model(&bdf, &vendor, true);
                             dgpu_pci_path = Some(dev_path_str);
                         } else if vendor == "0x1002" {
                             // AMD GPU
                             if boot_vga || !dgpu_found {
-                                igpu_model = "AMD Radeon Graphics (Integrated)".to_string();
+                                igpu_model = Self::resolve_gpu_model(&bdf, &vendor, false);
                             } else {
                                 dgpu_found = true;
                                 dgpu_vendor = "amd".to_string();
-                                dgpu_model = "AMD Radeon Discrete GPU".to_string();
+                                dgpu_model = Self::resolve_gpu_model(&bdf, &vendor, true);
                                 dgpu_pci_path = Some(dev_path_str);
                             }
                         } else if vendor == "0x8086" {
                             // Intel GPU
                             if boot_vga || !dgpu_found {
-                                igpu_model = "Intel Iris / UHD Graphics (Integrated)".to_string();
+                                igpu_model = Self::resolve_gpu_model(&bdf, &vendor, false);
                             } else {
                                 dgpu_found = true;
                                 dgpu_vendor = "intel".to_string();
-                                dgpu_model = "Intel Arc Discrete GPU".to_string();
+                                dgpu_model = Self::resolve_gpu_model(&bdf, &vendor, true);
                                 dgpu_pci_path = Some(dev_path_str);
                             }
                         }
@@ -422,6 +523,51 @@ impl HardwareProber {
         }
 
         (igpu_model, dgpu_found, dgpu_vendor, dgpu_model, dgpu_pci_path)
+    }
+
+    fn probe_peripherals() -> (bool, String, bool, String, bool) {
+        let mut has_eth = false;
+        let mut eth_name = "Ethernet".to_string();
+        let mut has_wifi = false;
+        let mut wifi_name = "Wi-Fi".to_string();
+        let mut has_sd = false;
+
+        // 1. Scan network interfaces
+        if let Ok(entries) = fs::read_dir("/sys/class/net") {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == "lo" || name.starts_with("docker") || name.starts_with("br-") || name.starts_with("veth") {
+                    continue;
+                }
+                let p = entry.path();
+                let is_wireless = p.join("wireless").exists() || p.join("phy80211").exists();
+                let has_device = p.join("device").exists();
+
+                if is_wireless {
+                    has_wifi = true;
+                    wifi_name = format!("Wi-Fi ({})", name);
+                } else if has_device && !has_eth {
+                    has_eth = true;
+                    eth_name = format!("Eth ({})", name);
+                }
+            }
+        }
+
+        // 2. Scan PCI bus for SD Card Reader
+        if let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(class_str) = fs::read_to_string(p.join("class")) {
+                    let trimmed = class_str.trim();
+                    if trimmed.starts_with("0xff00") || trimmed.starts_with("0x0805") {
+                        has_sd = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        (has_eth, eth_name, has_wifi, wifi_name, has_sd)
     }
 
     fn probe_cooling() -> (bool, usize, bool, u32) {
