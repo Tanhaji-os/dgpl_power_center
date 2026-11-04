@@ -1,6 +1,17 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-04] Workstation Cockpit v3.2: Camera Driver Auto-Recovery & Test Mutex Serialization
+- **Driver Module Reload & Dynamic Settlement Polling (`crates/op-core/src/sensors.rs`)**:
+  - Addressed Linux kernel 6.12+ UVC node destruction when unbinding USB video interfaces.
+  - Implemented automatic driver recovery in `set_camera_hardware_kill(false)`: when re-enabling camera and `/dev/video0` is missing, executes `modprobe -r uvcvideo && modprobe uvcvideo`.
+  - Added dynamic settlement polling: polls `/dev/video0` every 50ms up to a 2000ms max timeout, returning as soon as character nodes settle before proceeding.
+- **Hardware Integration Test Mutex (`crates/op-core/tests/verify_edge_cases.rs`)**:
+  - Protected all 7 hardware integration tests with `static HARDWARE_MUTEX: std::sync::Mutex<()>`.
+  - Completely eradicated parallel test race conditions on CPU frequency scaling and display refresh rates, ensuring 100% deterministic test execution under default multi-threaded `cargo test`.
+
+---
+
 ## [2026-11-04] Workstation Cockpit v3.1: Critical Edge-Case Resiliency & Complete Hardware Dynamism
 - **Per-Core Hybrid P/E Core Clamping (`crates/op-core/src/power.rs`)**:
   - Addressed Linux kernel `EINVAL` errors on Intel 12th–14th Gen and AMD hybrid architectures when writing peak package frequencies (e.g. 5.2 GHz) to E-cores whose hardware ceiling is lower (e.g. 3.8 GHz).
