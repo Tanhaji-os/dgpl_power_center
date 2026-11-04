@@ -1,6 +1,13 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-04] Workstation Cockpit Maintenance & Autostart Cleanup
+- **Stale Autostart Pruning**: Removed legacy `~/.config/autostart/op-power-widget.desktop` which attempted to run `op widget --minimized` (unsupported flag that caused systemd unit `app-op\x2dpower\x2dwidget@autostart.service` to enter a failed state at boot).
+- **Service Verification**: Verified that `op-power-widget.service` running `op tray` under `systemd --user` correctly handles the tray lifecycle with PID `2550` and successfully spawns `op-gui` upon tray click via `DisplayController::configure_env`.
+- **Display Auto-Discovery Parity**: Confirmed that OP's dynamic filesystem socket scanning in `crates/op-core/src/display.rs` matches the hardened standard established in DGPL Permission Manager.
+
+---
+
 ## [2026-11-01] Workstation Control Center v2.2: Fan Coalescing, CPU Auto Power, Wall-Clock Depletion, Power Tray Icon & Display Policy Isolation
 
 ### 1. Problem & Operational Bottlenecks
