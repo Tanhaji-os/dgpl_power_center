@@ -300,10 +300,14 @@ export component AppWindow inherits Window {
     in-out property <int> hibernation_frozen_count: 0;
     in-out property <string> hibernation_saved_watts_str: "0.0 W";
     in-out property <string> hibernation_frozen_apps_str: "None";
+    in-out property <string> hibernation_whitelisted_apps_str: "None";
+    in-out property <int> hibernation_whitelisted_count: 0;
 
     callback set_hibernation_mode(string);
     callback set_hibernation_timeout(int);
     callback resume_all_hibernated_apps();
+    callback whitelist_frozen_apps();
+    callback clear_whitelist();
     callback dial_selected(int);
     callback set_power_policy(string);
     callback fan_slider_changed(int);
@@ -1271,6 +1275,7 @@ export component AppWindow inherits Window {
                                 border-width: 1px;
                                 border-color: #262c40;
                                 height: 32px;
+                                horizontal-stretch: 1;
 
                                 HorizontalLayout {
                                     padding-left: 10px;
@@ -1285,12 +1290,61 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                            if root.hibernation_frozen_count > 0 : ActionButton {
+                                width: 160px;
+                                text: "🛡️ Never Freeze Current";
+                                btn_color: #1a3328;
+                                text_color: #00e676;
+                                clicked => { root.whitelist_frozen_apps(); }
+                            }
                             ActionButton {
-                                width: 140px;
+                                width: 130px;
                                 text: "⚡ Wake All Apps";
                                 btn_color: #1a2c38;
                                 text_color: #00e5ff;
                                 clicked => { root.resume_all_hibernated_apps(); }
+                            }
+                        }
+
+                        // Whitelist Management Row
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "🛡️ Whitelist:";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #8c96b5;
+                                vertical-alignment: center;
+                                width: 85px;
+                            }
+                            Rectangle {
+                                background: #141724aa;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: #262c40;
+                                height: 32px;
+                                horizontal-stretch: 1;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Text {
+                                        text: root.hibernation_whitelisted_count > 0 
+                                            ? (root.hibernation_whitelisted_count + " app(s) immune: " + root.hibernation_whitelisted_apps_str)
+                                            : "No apps whitelisted (all idle apps eligible for deep sleep)";
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: root.hibernation_whitelisted_count > 0 ? #00e5ff : #6c789c;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            if root.hibernation_whitelisted_count > 0 : ActionButton {
+                                width: 80px;
+                                text: "✕ Clear";
+                                btn_color: #2c1a1a;
+                                text_color: #ff5252;
+                                clicked => { root.clear_whitelist(); }
                             }
                         }
                     }

@@ -1,6 +1,31 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-05] Workstation Cockpit v3.7: SQLite WAL Whitelisting, Immediate Unfreeze & Desktop Freeze Notifications
+- **SQLite WAL-Backed Persistence Engine (`crates/op-core/src/hibernation_db.rs`)**:
+  - Implemented persistent SQLite database at `~/.config/op/hibernation.db` with WAL mode (`PRAGMA journal_mode=WAL;`), normal synchronous durability, and 5000ms busy timeout.
+  - Eradicated cross-process database locking conflicts between `op tray` background systemd daemon and on-demand `op gui`/CLI commands.
+  - Implemented full schema `app_hibernation_policies` with primary keys, display names, policy types (`never_freeze`, `auto`), cumulative `times_frozen` counters, and timestamps.
+- **Immediate Unfreeze & Safe Substring Matching**:
+  - Whitelisting an application (`whitelist_app`) immediately scans `/sys/fs/cgroup/.../app.slice/` and resumes any matching frozen scopes without delay.
+  - Guarded against short-string false positive attacks in query matching ($\ge 3$ characters requirement, case-insensitive, matching cgroup scope, display name, and `/proc/<pid>/comm`).
+- **Desktop Freeze Notifications via `notify-send` (`crates/op-core/src/hibernation.rs`)**:
+  - Dispatches non-blocking user desktop notification via `/usr/bin/notify-send` when an idle application enters deep sleep.
+  - Debounced: notifications fire strictly on the transition from unfrozen to frozen, avoiding notification spamming during steady-state ticks.
+- **Interactive Slint UI Overhaul (`crates/op-gui/ui/appwindow.slint` & `crates/op-gui/src/lib.rs`)**:
+  - Integrated `[ 🛡️ Never Freeze Current ]` one-click immunity button directly adjacent to frozen app telemetry.
+  - Added dedicated Whitelist status row displaying active immune applications with one-click `[ ✕ Clear ]` reset functionality.
+- **StatusNotifierItem Tray Submenu Expansion (`crates/op-tray/src/tray.rs`)**:
+  - Dynamically populates currently frozen applications with `🛡️ Whitelist & Wake: <App>` items.
+  - Adds a dynamic `🛡️ Whitelisted Apps (<count>)` submenu allowing granular 1-click removal of any individual exemption.
+- **Unified CLI Management (`crates/op-cli/src/main.rs`)**:
+  - Extended `op hibernate status` with live whitelist counts and table breakdown.
+  - Added `op hibernate whitelist [list | add <app_id> | remove <app_id>]` and `op hibernate wake [app|all]`.
+- **Empirical Multi-Vector Edge-Case Verification**:
+  - Added Dimension 9 test (`test_dimension_9_hibernation_sqlite_db_and_whitelisting`) in `crates/op-core/tests/verify_edge_cases.rs`. Full test suite passing 9/9 tests with live empirical execution.
+
+---
+
 ## [2026-11-05] Workstation Cockpit v3.6: Android-Style Inactive App Deep Sleep & Cgroup v2 Hibernation Optimizer
 - **Cgroup v2 Background App Freezing Engine (`crates/op-core/src/hibernation.rs`)**:
   - Leverages Linux unified cgroup hierarchy (`/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/`) and `cgroup.freeze` to atomically halt execution of inactive applications.

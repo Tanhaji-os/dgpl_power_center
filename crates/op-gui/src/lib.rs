@@ -286,6 +286,16 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 hib_telem.frozen_apps.iter().map(|a| a.display_name.as_str()).collect::<Vec<_>>().join(", ")
             };
             app.set_hibernation_frozen_apps_str(apps_summary.into());
+
+            // Whitelisted Apps
+            let whitelisted = HibernationController::list_whitelisted_apps();
+            app.set_hibernation_whitelisted_count(whitelisted.len() as i32);
+            let wh_str = if whitelisted.is_empty() {
+                "None".to_string()
+            } else {
+                whitelisted.iter().map(|w| w.display_name.as_str()).collect::<Vec<_>>().join(", ")
+            };
+            app.set_hibernation_whitelisted_apps_str(wh_str.into());
         }
     };
 
@@ -787,6 +797,53 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_hibernation_frozen_count(0);
                 app.set_hibernation_frozen_apps_str("None".into());
                 app.set_banner_text(format!("⚡ Resumed {} hibernated application(s) instantly!", resumed).into());
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_whitelist_frozen_apps(move || {
+            let telem = HibernationController::evaluate_and_sync(5, false);
+            let mut whitelisted_names = Vec::new();
+            for f_app in &telem.frozen_apps {
+                if HibernationController::whitelist_app(&f_app.cgroup_name, &f_app.display_name).is_ok() {
+                    whitelisted_names.push(f_app.display_name.clone());
+                }
+            }
+            let _ = HibernationController::resume_all();
+            if let Some(app) = app_weak.upgrade() {
+                let whitelisted = HibernationController::list_whitelisted_apps();
+                app.set_hibernation_whitelisted_count(whitelisted.len() as i32);
+                let wh_str = if whitelisted.is_empty() {
+                    "None".to_string()
+                } else {
+                    whitelisted.iter().map(|w| w.display_name.as_str()).collect::<Vec<_>>().join(", ")
+                };
+                app.set_hibernation_whitelisted_apps_str(wh_str.into());
+                app.set_hibernation_frozen_count(0);
+                app.set_hibernation_frozen_apps_str("None".into());
+                if whitelisted_names.is_empty() {
+                    app.set_banner_text("ℹ️ No apps were currently frozen to whitelist.".into());
+                } else {
+                    app.set_banner_text(format!("🛡️ Permanently whitelisted & resumed: {}!", whitelisted_names.join(", ")).into());
+                }
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_clear_whitelist(move || {
+            let whitelisted = HibernationController::list_whitelisted_apps();
+            let count = whitelisted.len();
+            for w in &whitelisted {
+                let _ = HibernationController::remove_from_whitelist(&w.app_identifier);
+            }
+            if let Some(app) = app_weak.upgrade() {
+                app.set_hibernation_whitelisted_count(0);
+                app.set_hibernation_whitelisted_apps_str("None".into());
+                app.set_banner_text(format!("🛡️ Cleared {} whitelisted exemption(s). All apps subject to deep sleep.", count).into());
             }
         });
     }

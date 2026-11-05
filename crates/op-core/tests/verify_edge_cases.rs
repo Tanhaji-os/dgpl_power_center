@@ -370,3 +370,86 @@ fn test_dimension_8_app_hibernation_and_cgroup_freeze_lifecycle() {
     let _ = HibernationController::set_mode(orig_mode);
     let _ = HibernationController::set_inactivity_threshold(orig_timeout);
 }
+
+#[test]
+fn test_dimension_9_hibernation_sqlite_db_and_whitelisting() {
+    use op_core::{HibernationController, HibernationDb};
+    use std::fs;
+    use std::path::PathBuf;
+
+    let _guard = HARDWARE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+
+    let test_db_path = PathBuf::from(format!("/tmp/test_op_hibernation_{}.db", std::process::id()));
+    if test_db_path.exists() {
+        let _ = fs::remove_file(&test_db_path);
+    }
+
+    // 1. Database Creation & Schema Verification
+    let db = HibernationDb::open_from_path(&test_db_path)
+        .expect("Failed to open SQLite database in WAL mode");
+
+    // 2. Boundary: Reject invalid identifiers
+    assert!(db.set_policy("", "Empty App", "never_freeze").is_err(), "Empty identifier must be rejected");
+    assert!(db.set_policy(" ", "Space App", "never_freeze").is_err(), "Whitespace identifier must be rejected");
+    assert!(db.set_policy("a", "Short App", "never_freeze").is_err(), "Single character identifier must be rejected");
+
+    // 3. Insert and Idempotent Update
+    assert!(db.set_policy("  chrome  ", " Google Chrome ", "never_freeze").is_ok());
+    assert_eq!(db.get_policy("chrome"), Some("never_freeze".to_string()));
+    assert_eq!(db.get_policy("CHROME"), Some("never_freeze".to_string()));
+
+    // Idempotent update with new display name
+    assert!(db.set_policy("chrome", "Google Chrome Enterprise", "never_freeze").is_ok());
+    let list_wh = db.list_whitelisted();
+    assert_eq!(list_wh.len(), 1);
+    assert_eq!(list_wh[0].app_identifier, "chrome");
+    assert_eq!(list_wh[0].display_name, "Google Chrome Enterprise");
+
+    // 4. Multi-Vector Whitelist Matching
+    assert!(db.is_whitelisted("chrome"), "Exact match must succeed");
+    assert!(db.is_whitelisted("app-chrome-1234.scope"), "Substring cgroup scope match must succeed");
+    assert!(db.is_whitelisted("app-google-chrome.scope"), "Cgroup scope match containing identifier must succeed");
+    assert!(db.is_whitelisted("Google Chrome Enterprise"), "Display name match must succeed");
+    assert!(!db.is_whitelisted("firefox"), "Unrelated app must not be whitelisted");
+    assert!(!db.is_whitelisted(""), "Empty string check must return false");
+    assert!(!db.is_whitelisted("c"), "Single char check must return false without matching");
+
+    // 5. Freeze Event Analytics Recording
+    db.record_freeze_event("firefox", "Mozilla Firefox");
+    let policies = db.list_all_policies();
+    let ff = policies.iter().find(|p| p.app_identifier == "firefox").expect("Firefox must be recorded");
+    assert_eq!(ff.times_frozen, 1);
+    assert_eq!(ff.policy, "auto");
+
+    // Record again to verify increment
+    db.record_freeze_event("firefox", "Mozilla Firefox");
+    let policies2 = db.list_all_policies();
+    let ff2 = policies2.iter().find(|p| p.app_identifier == "firefox").unwrap();
+    assert_eq!(ff2.times_frozen, 2);
+
+    // 6. Whitelist Filtering
+    let only_wh = db.list_whitelisted();
+    assert_eq!(only_wh.len(), 1);
+    assert_eq!(only_wh[0].app_identifier, "chrome");
+
+    // 7. Policy Removal
+    assert!(db.remove_policy("chrome").is_ok());
+    assert!(!db.is_whitelisted("chrome"));
+    assert_eq!(db.list_whitelisted().len(), 0);
+    assert!(db.remove_policy("nonexistent").is_ok());
+    assert!(db.remove_policy("").is_ok());
+
+    // 8. HibernationController Live Integration Test
+    let live_id = "test_live_app_immunity";
+    assert!(HibernationController::whitelist_app(live_id, "Test Live Immunity").is_ok());
+    let all_live = HibernationController::list_whitelisted_apps();
+    assert!(all_live.iter().any(|a| a.app_identifier == live_id));
+    assert!(HibernationController::remove_from_whitelist(live_id).is_ok());
+    let all_live_after = HibernationController::list_whitelisted_apps();
+    assert!(!all_live_after.iter().any(|a| a.app_identifier == live_id));
+
+    // 9. Teardown
+    let _ = fs::remove_file(&test_db_path);
+    let _ = fs::remove_file(format!("{}-wal", test_db_path.display()));
+    let _ = fs::remove_file(format!("{}-shm", test_db_path.display()));
+}

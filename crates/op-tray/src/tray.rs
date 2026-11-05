@@ -1019,8 +1019,9 @@ impl Tray for OpTray {
         // 7. App Deep Sleep & Cgroup Hibernation Submenu
         let hib_mode = HibernationController::get_mode();
         let hib_telem = HibernationController::evaluate_and_sync(lvl, self.ac_online);
+        let whitelisted = HibernationController::list_whitelisted_apps();
         let hib_label = format!("❄️  App Deep Sleep: {} ({} frozen · {:.1}W saved)", hib_mode.as_str(), hib_telem.frozen_count, hib_telem.est_watts_saved);
-        let hib_items = vec![
+        let mut hib_items = vec![
             StandardItem {
                 label: format!("Active Status: {} apps frozen (Saved: {:.1} W)", hib_telem.frozen_count, hib_telem.est_watts_saved),
                 enabled: false,
@@ -1069,6 +1070,60 @@ impl Tray for OpTray {
             }
             .into(),
         ];
+
+        if !hib_telem.frozen_apps.is_empty() {
+            hib_items.push(MenuItem::Separator);
+            hib_items.push(
+                StandardItem {
+                    label: "❄️ Frozen Apps (Click to Whitelist & Wake):".to_string(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            for f_app in &hib_telem.frozen_apps {
+                let id_clone = f_app.cgroup_name.clone();
+                let disp_clone = f_app.display_name.clone();
+                hib_items.push(
+                    StandardItem {
+                        label: format!("🛡️ Whitelist & Wake: {}", f_app.display_name),
+                        activate: Box::new(move |this: &mut Self| {
+                            let _ = HibernationController::whitelist_app(&id_clone, &disp_clone);
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+        }
+
+        if !whitelisted.is_empty() {
+            let mut wh_items = Vec::new();
+            for w in whitelisted {
+                let id_clone = w.app_identifier.clone();
+                wh_items.push(
+                    StandardItem {
+                        label: format!("✕ Remove: {} ({})", w.display_name, w.app_identifier),
+                        activate: Box::new(move |this: &mut Self| {
+                            let _ = HibernationController::remove_from_whitelist(&id_clone);
+                            this.update_power_state();
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            hib_items.push(MenuItem::Separator);
+            hib_items.push(
+                SubMenu {
+                    label: format!("🛡️ Whitelisted Apps ({})", wh_items.len()),
+                    submenu: wh_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         items.push(
             SubMenu {

@@ -14,8 +14,11 @@ use std::sync::RwLock;
 use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
+use crate::hibernation_db::{HibernationDb, HibernationPolicyRecord};
+
 static LAST_AUDIO_CHECK: RwLock<Option<(HashSet<u32>, Instant)>> = RwLock::new(None);
 static CGROUP_ACTIVITY: RwLock<Option<HashMap<String, (u64, Instant)>>> = RwLock::new(None);
+static HIBERNATION_DB: RwLock<Option<HibernationDb>> = RwLock::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HibernationMode {
@@ -117,6 +120,72 @@ impl HibernationController {
         300 // 5 minutes default
     }
 
+    /// Retrieve the SQLite database connection
+    pub fn get_db() -> Option<HibernationDb> {
+        if let Ok(guard) = HIBERNATION_DB.read() {
+            if let Some(ref db) = *guard {
+                return Some(db.clone());
+            }
+        }
+        if let Ok(db) = HibernationDb::open_default() {
+            if let Ok(mut guard) = HIBERNATION_DB.write() {
+                *guard = Some(db.clone());
+            }
+            return Some(db);
+        }
+        None
+    }
+
+    /// Whitelist an application permanently ('never_freeze') and resume if currently frozen
+    pub fn whitelist_app(app_id: &str, display_name: &str) -> Result<(), String> {
+        let db = Self::get_db().ok_or_else(|| "Failed to open SQLite database".to_string())?;
+        db.set_policy(app_id, display_name, "never_freeze")?;
+
+        // If cgroup is currently frozen, immediately resume it
+        let app_slice = Self::get_app_slice_dir();
+        if app_slice.exists() {
+            if let Ok(entries) = fs::read_dir(&app_slice) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        let pids = Self::get_cgroup_pids(&path);
+                        let dname = Self::resolve_display_name(name, &pids);
+                        let name_low = name.to_lowercase();
+                        let dname_low = dname.to_lowercase();
+                        let target_low = app_id.to_lowercase();
+
+                        if name_low.contains(&target_low) || dname_low.contains(&target_low) || target_low.contains(&dname_low) {
+                            let _ = Self::resume_cgroup(&path);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Remove from tracking activity map so it's not marked for freezing
+        if let Ok(mut guard) = CGROUP_ACTIVITY.write() {
+            if let Some(ref mut map) = *guard {
+                map.retain(|cgroup_name, _| {
+                    let name_low = cgroup_name.to_lowercase();
+                    !name_low.contains(&app_id.to_lowercase())
+                });
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Remove an application from the whitelist
+    pub fn remove_from_whitelist(app_id: &str) -> Result<(), String> {
+        let db = Self::get_db().ok_or_else(|| "Failed to open SQLite database".to_string())?;
+        db.remove_policy(app_id)
+    }
+
+    /// List all currently whitelisted applications from SQLite
+    pub fn list_whitelisted_apps() -> Vec<HibernationPolicyRecord> {
+        Self::get_db().map(|db| db.list_whitelisted()).unwrap_or_default()
+    }
+
     /// Persist inactivity threshold in seconds
     pub fn set_inactivity_threshold(secs: u64) -> Result<(), String> {
         let clamped = secs.clamp(30, 3600);
@@ -188,6 +257,25 @@ impl HibernationController {
 
     /// Check if an application binary or cgroup name is strictly exempt from deep sleep
     pub fn is_exempt(cgroup_name: &str, pids: &[u32], audio_pids: &HashSet<u32>) -> bool {
+        // 0. SQLite User Whitelist Invariant
+        if let Some(db) = Self::get_db() {
+            if db.is_whitelisted(cgroup_name) {
+                return true;
+            }
+            let display_name = Self::resolve_display_name(cgroup_name, pids);
+            if db.is_whitelisted(&display_name) {
+                return true;
+            }
+            for pid in pids {
+                let comm_path = format!("/proc/{}/comm", pid);
+                if let Ok(comm) = fs::read_to_string(&comm_path) {
+                    if db.is_whitelisted(comm.trim()) {
+                        return true;
+                    }
+                }
+            }
+        }
+
         // 1. Audio Playback Exemption Shield: NEVER freeze applications actively playing audio
         for pid in pids {
             if audio_pids.contains(pid) {
@@ -294,8 +382,11 @@ impl HibernationController {
         }
 
         // Clean up systemd scope name: app-org.chromium.Chromium-6767.scope -> Chromium
-        let mut name = cgroup_name;
-        if let Some(stripped) = name.strip_prefix("app-") {
+        let unescaped = cgroup_name.replace(r"\x2d", "-");
+        let mut name = unescaped.as_str();
+        if let Some(stripped) = name.strip_prefix("app-flatpak-") {
+            name = stripped;
+        } else if let Some(stripped) = name.strip_prefix("app-") {
             name = stripped;
         }
         if let Some(idx) = name.rfind('-') {
@@ -471,6 +562,29 @@ impl HibernationController {
                         // App has been idle without CPU or audio for > threshold: FREEZE!
                         if Self::freeze_cgroup(&path).is_ok() {
                             total_memory_mb += memory_mb;
+
+                            // 1. Desktop notification alerting the user
+                            let mins = timeout_secs / 60;
+                            let msg = if mins > 0 {
+                                format!("[{}] entered deep sleep (idle > {}m). Click window to wake.", display_name, mins)
+                            } else {
+                                format!("[{}] entered deep sleep. Click window to wake.", display_name)
+                            };
+                            let _ = Command::new("notify-send")
+                                .args([
+                                    "-a", "OP Power",
+                                    "-i", "preferences-system-power-symbolic",
+                                    "-u", "low",
+                                    "❄️ App Deep Sleep",
+                                    &msg,
+                                ])
+                                .spawn();
+
+                            // 2. Record freeze event in SQLite database
+                            if let Some(db) = Self::get_db() {
+                                db.record_freeze_event(&cgroup_name, &display_name);
+                            }
+
                             frozen_apps.push(FrozenAppInfo {
                                 cgroup_name: cgroup_name.clone(),
                                 display_name,

@@ -7,6 +7,7 @@ pub mod sensors;
 pub mod pcie;
 pub mod hardware;
 pub mod hibernation;
+pub mod hibernation_db;
 
 pub use fan::{FanController, FanStatus};
 pub use power::{PowerController, PowerStatus, DIAL_CONFIGS};
@@ -17,6 +18,7 @@ pub use sensors::{SensorController, SensorStatus};
 pub use pcie::{PcieController, PcieDeviceStatus};
 pub use hardware::{HardwareProfile, HardwareProber};
 pub use hibernation::{HibernationController, HibernationMode, HibernationTelemetry, FrozenAppInfo};
+pub use hibernation_db::{HibernationDb, HibernationPolicyRecord};
 
 use std::path::PathBuf;
 

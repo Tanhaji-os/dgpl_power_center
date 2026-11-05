@@ -94,10 +94,12 @@ enum Commands {
 
     /// Android-Style Inactive App Deep Sleep & Cgroup Hibernation
     Hibernate {
-        /// Action: status, auto, always, disabled, resume-all, timeout
+        /// Action: status, auto, always, disabled, resume-all, wake, timeout, whitelist
         action: Option<String>,
-        /// Optional timeout in minutes or target mode
+        /// Optional parameter (timeout mins, whitelist sub-action like add/remove/list, or app identifier)
         param: Option<String>,
+        /// Extra parameter (e.g. app display name when whitelisting)
+        extra: Option<String>,
     },
 
     /// Show CPU temperature and thermal health
@@ -164,7 +166,7 @@ fn main() {
         Some(Commands::Gpu { action, args }) => handle_gpu(action, args, cli.json),
         Some(Commands::Shield { target, action }) => handle_shield(target, action, cli.json),
         Some(Commands::Pcie { target, mode, extra }) => handle_pcie(target, mode, extra, cli.json),
-        Some(Commands::Hibernate { action, param }) => handle_hibernate(action, param, cli.json),
+        Some(Commands::Hibernate { action, param, extra }) => handle_hibernate(action, param, extra, cli.json),
         Some(Commands::Temp) => handle_temp(cli.json),
         Some(Commands::Hardware { action, save }) => handle_hardware(action, save, cli.json),
         Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
@@ -812,15 +814,26 @@ fn handle_pcie(target: Option<String>, mode: Option<String>, extra: Option<Strin
     }
 }
 
-fn handle_hibernate(action: Option<String>, param: Option<String>, json_output: bool) {
+fn handle_hibernate(action: Option<String>, param: Option<String>, extra: Option<String>, json_output: bool) {
     use op_core::{HibernationController, HibernationMode, PowerController};
 
     let act = action.as_deref().unwrap_or("status");
     match act {
         "status" => {
             let telem = HibernationController::evaluate_and_sync(PowerController::get_status().map(|s| s.level.unwrap_or(5)).unwrap_or(5), PowerController::is_ac_online());
+            let whitelisted = HibernationController::list_whitelisted_apps();
             if json_output {
-                println!("{}", serde_json::to_string_pretty(&telem).unwrap());
+                #[derive(serde::Serialize)]
+                struct StatusWithWhitelist {
+                    #[serde(flatten)]
+                    telem: op_core::HibernationTelemetry,
+                    whitelisted_apps: Vec<op_core::HibernationPolicyRecord>,
+                }
+                let resp = StatusWithWhitelist {
+                    telem,
+                    whitelisted_apps: whitelisted,
+                };
+                println!("{}", serde_json::to_string_pretty(&resp).unwrap());
             } else {
                 println!("❄️  APP DEEP SLEEP & CGROUP HIBERNATION");
                 println!("══════════════════════════════════════════════════════");
@@ -829,11 +842,20 @@ fn handle_hibernate(action: Option<String>, param: Option<String>, json_output: 
                 println!("├── Frozen Applications     : {}", telem.frozen_count);
                 println!("├── Total Memory Pinned     : {:.1} MB", telem.total_frozen_memory_mb);
                 println!("├── Estimated Watts Saved   : {:.2} W", telem.est_watts_saved);
-                println!("└── PipeWire Audio Shield   : Active (Exempts active audio playback)");
+                println!("├── PipeWire Audio Shield   : Active (Exempts active audio playback)");
+                println!("└── Whitelisted (Immune)    : {} app(s)", whitelisted.len());
+
                 if !telem.frozen_apps.is_empty() {
                     println!("\n📦 Frozen Application List:");
                     for app in &telem.frozen_apps {
                         println!("  • {} ({}) — {:.1} MB | PIDs: {:?}", app.display_name, app.cgroup_name, app.memory_mb, app.pids);
+                    }
+                }
+
+                if !whitelisted.is_empty() {
+                    println!("\n🛡️ Whitelisted Application List (Never Freeze):");
+                    for w in &whitelisted {
+                        println!("  • {} [{}] — Times Frozen: {} | Added: {}", w.display_name, w.app_identifier, w.times_frozen, w.created_at);
                     }
                 }
             }
@@ -850,9 +872,91 @@ fn handle_hibernate(action: Option<String>, param: Option<String>, json_output: 
             let _ = HibernationController::set_mode(HibernationMode::Disabled);
             println!("🛑 Hibernation disabled. All frozen apps resumed.");
         }
-        "resume-all" | "wake" | "unfreeze" => {
+        "resume-all" => {
             let count = HibernationController::resume_all();
             println!("⚡ Resumed {} hibernated application(s) cleanly.", count);
+        }
+        "wake" | "unfreeze" | "resume" => {
+            if let Some(ref target) = param {
+                if target == "all" {
+                    let count = HibernationController::resume_all();
+                    println!("⚡ Resumed all {} hibernated application(s).", count);
+                } else {
+                    // Try to wake specific app by matching cgroup name or display name
+                    let app_slice = HibernationController::get_app_slice_dir();
+                    let mut found = false;
+                    if let Ok(entries) = std::fs::read_dir(&app_slice) {
+                        for entry in entries.flatten() {
+                            let path = entry.path();
+                            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                                if name.to_lowercase().contains(&target.to_lowercase()) {
+                                    if HibernationController::resume_cgroup(&path).is_ok() {
+                                        println!("⚡ Resumed application scope: {}", name);
+                                        found = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !found {
+                        println!("ℹ️ No frozen scope matching '{}' found. Waking all as fallback...", target);
+                        let count = HibernationController::resume_all();
+                        println!("⚡ Resumed {} hibernated application(s).", count);
+                    }
+                }
+            } else {
+                let count = HibernationController::resume_all();
+                println!("⚡ Resumed {} hibernated application(s) cleanly.", count);
+            }
+        }
+        "whitelist" | "allow" | "exempt" => {
+            let subaction = param.as_deref().unwrap_or("list");
+            match subaction {
+                "list" => {
+                    let list = HibernationController::list_whitelisted_apps();
+                    if json_output {
+                        println!("{}", serde_json::to_string_pretty(&list).unwrap());
+                    } else if list.is_empty() {
+                        println!("🛡️ Whitelist is currently empty (No custom exemptions registered).");
+                    } else {
+                        println!("🛡️  WHITELISTED APPLICATIONS (IMMUNE FROM SLEEP)");
+                        println!("══════════════════════════════════════════════════════");
+                        for w in list {
+                            println!("  • {} [{}] — Times Frozen: {} | Added: {}", w.display_name, w.app_identifier, w.times_frozen, w.created_at);
+                        }
+                    }
+                }
+                "add" => {
+                    let target_id = extra.as_deref().unwrap_or("").trim();
+                    if target_id.is_empty() {
+                        eprintln!("Usage: op hibernate whitelist add <app_identifier> [display_name]");
+                        return;
+                    }
+                    let dname = target_id;
+                    match HibernationController::whitelist_app(target_id, dname) {
+                        Ok(_) => println!("🛡️ Successfully whitelisted '{}'. Immediately resumed if currently frozen.", target_id),
+                        Err(e) => eprintln!("❌ Failed to whitelist '{}': {}", target_id, e),
+                    }
+                }
+                "remove" | "rm" | "del" => {
+                    let target_id = extra.as_deref().unwrap_or("").trim();
+                    if target_id.is_empty() {
+                        eprintln!("Usage: op hibernate whitelist remove <app_identifier>");
+                        return;
+                    }
+                    match HibernationController::remove_from_whitelist(target_id) {
+                        Ok(_) => println!("✅ Successfully removed '{}' from whitelist.", target_id),
+                        Err(e) => eprintln!("❌ Failed to remove '{}': {}", target_id, e),
+                    }
+                }
+                other => {
+                    // Direct app name provided: op hibernate whitelist <app>
+                    match HibernationController::whitelist_app(other, other) {
+                        Ok(_) => println!("🛡️ Successfully whitelisted '{}'. Immediately resumed if currently frozen.", other),
+                        Err(e) => eprintln!("❌ Failed to whitelist '{}': {}", other, e),
+                    }
+                }
+            }
         }
         "timeout" => {
             if let Some(p) = param {
@@ -865,7 +969,7 @@ fn handle_hibernate(action: Option<String>, param: Option<String>, json_output: 
             println!("Current inactivity threshold: {} seconds", HibernationController::get_inactivity_threshold());
         }
         other => {
-            eprintln!("Unknown action '{}'. Valid actions: status, auto, always, disabled, resume-all, timeout <mins>", other);
+            eprintln!("Unknown action '{}'. Valid actions: status, auto, always, disabled, wake [app], timeout <mins>, whitelist [list|add|remove <app>]", other);
         }
     }
 }
