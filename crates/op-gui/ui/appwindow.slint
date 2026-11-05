@@ -584,10 +584,16 @@ export component AppWindow inherits Window {
 
                         // YouTube-style Floating Scrubber Preview Bubble
                         PreviewBubble {
-                            main_text: "Level " + root.dial_level + ": " + root.dial_name_str + (root.power_policy_str == "auto" ? " (Auto Policy)" : " (Manual Lock)");
+                            main_text: (root.power_policy_str == "manual") ? 
+                                ("Level " + root.dial_level + ": " + root.dial_name_str + " (Manual Lock)") : 
+                                (root.power_source_text == "⚡ AC Connected" ? 
+                                    ("Level 10: " + root.dial_name_str + " (Auto AC Active)") : 
+                                    ("Level " + root.dial_level + ": " + root.dial_name_str + " (Auto Battery Active)"));
                             sub_text: "Target: " + root.dial_freq_str + " · EPP: " + root.cpu_epp_str;
-                            badge_text: (root.power_policy_str == "auto" ? "🔄 Auto Sync · " : "") + root.dial_watts_str;
-                            accent_color: root.power_policy_str == "auto" ? #00e676 : (root.dial_level >= 9 ? #ff5252 : (root.dial_level >= 6 ? #00e5ff : #00e676));
+                            badge_text: (root.power_policy_str == "manual") ? 
+                                ("🔒 Manual Lock · " + root.dial_watts_str) : 
+                                ((root.power_source_text == "⚡ AC Connected" ? "⚡ Auto Sync AC · " : "🔋 Auto Sync Bat · ") + root.dial_watts_str);
+                            accent_color: root.power_policy_str == "auto" ? #00e676 : (root.dial_level >= 9 ? #ff5252 : (root.dial_level >= 6 ? #00e5ff : #ffab00));
                         }
 
                         // Precision Slider
@@ -624,37 +630,35 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             spacing: 8px;
                             ActionButton {
-                                text: (root.power_policy_str == "auto") ? (root.power_source_text == "⚡ AC Connected" ? "🔄 Auto (10 Live)" : "🔄 Auto (1 Live)") : "🔄 Auto Power (AC:10/Bat:1)";
+                                text: (root.power_policy_str == "auto") ? 
+                                    (root.power_source_text == "⚡ AC Connected" ? "⚡ Auto AC (10 Live)" : "🔋 Auto Bat (5 Live)") : 
+                                    "🔄 Switch to Auto (AC:10/Bat:5)";
                                 is_active: root.power_policy_str == "auto";
                                 active_color: #00e676;
                                 clicked => { root.set_power_policy("auto"); }
                             }
                             ActionButton {
-                                text: (root.power_policy_str == "auto" && root.dial_level == 1) ? "🌙 Ultra-Eco (Live)" : "🌙 Ultra-Eco (1)";
+                                text: (root.power_policy_str == "manual" && root.dial_level == 1) ? "🌙 Ultra-Eco (Manual)" : "🌙 Ultra-Eco (1)";
                                 is_active: root.power_policy_str == "manual" && root.dial_level == 1;
                                 active_color: #00e676;
-                                is_current_hw: root.power_policy_str == "auto" && root.dial_level == 1;
-                                current_hw_color: #ffab00;
                                 clicked => { root.dial_selected(1); }
                             }
                             ActionButton {
-                                text: "🍃 Eco Default (5)";
+                                text: (root.power_policy_str == "manual" && root.dial_level == 5) ? "🍃 Eco Default (Manual)" : "🍃 Eco Default (5)";
                                 is_active: root.power_policy_str == "manual" && root.dial_level == 5;
                                 active_color: #00e676;
                                 clicked => { root.dial_selected(5); }
                             }
                             ActionButton {
-                                text: "⚡ Perf Light (6)";
+                                text: (root.power_policy_str == "manual" && root.dial_level == 6) ? "⚡ Perf Light (Manual)" : "⚡ Perf Light (6)";
                                 is_active: root.power_policy_str == "manual" && root.dial_level == 6;
                                 active_color: #00e5ff;
                                 clicked => { root.dial_selected(6); }
                             }
                             ActionButton {
-                                text: (root.power_policy_str == "auto" && root.dial_level == 10) ? "🚀 AC Max (Live)" : "🚀 AC Max (10)";
+                                text: (root.power_policy_str == "manual" && root.dial_level == 10) ? "🚀 AC Max (Manual)" : "🚀 AC Max (10)";
                                 is_active: root.power_policy_str == "manual" && root.dial_level == 10;
                                 active_color: #ff5252;
-                                is_current_hw: root.power_policy_str == "auto" && root.dial_level == 10;
-                                current_hw_color: #ffab00;
                                 clicked => { root.dial_selected(10); }
                             }
                         }

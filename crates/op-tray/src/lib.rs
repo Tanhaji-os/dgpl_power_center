@@ -3,7 +3,8 @@ pub mod tray;
 use ksni::blocking::TrayMethods;
 pub use tray::OpTray;
 use std::mem;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static WAKEUP_EFD: AtomicI32 = AtomicI32::new(-1);
 
@@ -21,6 +22,7 @@ pub fn wake_up_loop() {
 pub struct PowerEventListener {
     netlink_fd: i32,
     event_fd: i32,
+    last_bat_wakeup_ms: AtomicU64,
 }
 
 impl PowerEventListener {
@@ -57,12 +59,14 @@ impl PowerEventListener {
             Some(Self {
                 netlink_fd,
                 event_fd,
+                last_bat_wakeup_ms: AtomicU64::new(0),
             })
         }
     }
 
     /// Wait for either a power supply uevent or user hover wakeup with a timeout in milliseconds.
     pub fn wait_for_event(&self, timeout_ms: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(0) as u64);
         unsafe {
             let mut pfds = [
                 libc::pollfd {
@@ -78,26 +82,60 @@ impl PowerEventListener {
             ];
 
             let nfds = if self.event_fd >= 0 { 2 } else { 1 };
-            let ret = libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms);
-            if ret > 0 {
-                // Clear eventfd counter if triggered by mouse hover
+
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let rem_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                if rem_ms <= 0 {
+                    return false; // Timeout expired: periodic heartbeat
+                }
+
+                pfds[0].revents = 0;
+                pfds[1].revents = 0;
+
+                let ret = libc::poll(pfds.as_mut_ptr(), nfds, rem_ms);
+                if ret <= 0 {
+                    return false; // Timeout or signal
+                }
+
+                // 1. Clear eventfd counter if triggered by mouse hover
                 if self.event_fd >= 0 && (pfds[1].revents & libc::POLLIN) != 0 {
                     let mut val: u64 = 0;
                     let _ = libc::read(self.event_fd, &mut val as *mut u64 as *mut libc::c_void, 8);
                     return true;
                 }
 
-                // Check kernel netlink hardware event
+                // 2. Check kernel netlink hardware event
                 if (pfds[0].revents & libc::POLLIN) != 0 {
                     let mut buf = [0u8; 4096];
                     let n = libc::recv(self.netlink_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0);
                     if n > 0 {
                         let msg = String::from_utf8_lossy(&buf[..n as usize]);
-                        return msg.contains("power_supply") || msg.contains("ACAD") || msg.contains("BAT0");
+                        // Instant wakeup on AC adapter connect/disconnect
+                        if msg.contains("ACAD") || msg.contains("ADP") || msg.contains("POWER_SUPPLY_NAME=AC") || msg.contains("POWER_SUPPLY_ONLINE") {
+                            return true;
+                        }
+
+                        // Battery uevents are sent continuously by HP ACPI driver (every second while charging/discharging)
+                        // To prevent continuous ACPI AML D-state thrashing, throttle battery-triggered wakeups to at most once per 10s when unhovered
+                        if msg.contains("BAT0") || msg.contains("power_supply") {
+                            if OpTray::is_hover_active() {
+                                return true;
+                            }
+                            let now_ms = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0);
+                            let last = self.last_bat_wakeup_ms.load(Ordering::Relaxed);
+                            if now_ms.saturating_sub(last) >= 10000 {
+                                self.last_bat_wakeup_ms.store(now_ms, Ordering::Relaxed);
+                                return true;
+                            }
+                        }
                     }
                 }
+                // Throttled or irrelevant uevent: continue polling for remainder of timeout window
             }
-            ret == 0
         }
     }
 }
@@ -117,7 +155,7 @@ impl Drop for PowerEventListener {
 }
 
 pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
-    println!("👑 Starting OP Native Rust Tray Daemon (1-Second Telemetry Loop)...");
+    println!("👑 Starting OP Native Rust Tray Daemon (Event-Driven Watcher)...");
 
     let tray = OpTray::new();
     let handle = tray
@@ -125,11 +163,27 @@ pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
         .spawn()
         .map_err(|e| format!("Failed to spawn StatusNotifierItem tray: {}", e))?;
 
-    println!("✅ OP Tray Daemon active on D-Bus (1-second precision refresh, 0.0% CPU)...");
+    println!("✅ OP Tray Daemon active on D-Bus (Linux Netlink & eventfd watchers, 0.0% idle CPU)...");
 
-    // 1-Second Precision Refresh Loop
+    let listener = PowerEventListener::new();
+    use op_core::PowerController;
+
+    // Event-Driven Refresh Loop with Netlink hardware uevent and eventfd hover watchers
     while !handle.is_closed() {
-        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let is_ac = PowerController::is_ac_online();
+        let timeout_ms = if is_ac { 10000 } else { 15000 };
+
+        if let Some(ref l) = listener {
+            // Blocks efficiently in kernel poll() on Netlink kobject uevents and eventfd wakeups
+            let triggered = l.wait_for_event(timeout_ms);
+            if triggered {
+                // Netlink uevent or hover eventfd arrived: invalidate cache for instant live read
+                PowerController::invalidate_hardware_cache();
+            }
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(timeout_ms as u64));
+        }
+
         handle.update(|t| {
             t.update_power_state();
         });

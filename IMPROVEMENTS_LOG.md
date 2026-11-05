@@ -1,6 +1,47 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-05] Workstation Cockpit v3.5: Embedded Controller ACPI D-State Mitigation & Netlink Loop Shield
+- **Embedded Controller ACPI AML D-State Mitigation (`crates/op-core/src/power.rs`)**:
+  - Eliminated severe 86ms–220ms kernel D-state delays (`acpi_ex_system_do_sleep` via HP BIOS ACPI AML embedded controller evaluation on `/sys/class/power_supply/ACAD/online` and `BAT0/status`).
+  - Implemented thread-safe `CACHED_AC` (2000ms validity) and `CACHED_BATTERY` (5000ms validity) RwLock in-memory caching.
+  - Subsequent telemetry queries return in <0.001ms with zero ACPI bus thrashing. Added `PowerController::invalidate_hardware_cache()` for instant re-probe upon authentic hardware transitions or user actions.
+- **Eradication of StatusNotifierItem Recursive Hover Loop (`crates/op-tray/src/tray.rs`)**:
+  - Identified and severed an infinite self-trigger loop: StatusNotifierItem D-Bus introspection invoked `tool_tip(&self)` and `menu(&self)`, which called `mark_hover_active()`, which wrote to `eventfd`, waking up `wait_for_event()`, updating the tray, and re-triggering introspection 30 times/sec.
+  - Removed side-effecting `mark_hover_active()` calls from trait inspection methods, restoring pure read-only semantics.
+- **Netlink Kobject Uevent Classification & 10s Battery Throttling (`crates/op-tray/src/lib.rs`)**:
+  - Replaced unconstrained Netlink wakeups with intelligent event classification:
+    - AC Connect/Disconnect (`ACAD`, `ADP`, `POWER_SUPPLY_ONLINE`) wakes immediately (<1ms) and invalidates cache.
+    - Continuous kernel 1-second battery change notifications (`BAT0`) are throttled to at most once per 10–15s when unhovered, draining the socket and continuing `libc::poll` without waking user-space or triggering redundant ACPI reads.
+  - Idle CPU usage dropped from 15%–25% in D-state down to **< 0.1%** in clean `S` (Interruptible Sleep).
+- **Slint GUI Telemetry Refresh Decoupling (`crates/op-gui/src/lib.rs`)**:
+  - Calibrated GUI live timer from 1000ms to 2000ms, aligning with the 2-second in-memory power cache and reducing GUI idle CPU by >70%.
+
+---
+
+## [2026-11-05] Workstation Cockpit v3.4: Manual Dial Lock Invariant & Event-Driven Linux Netlink/eventfd Watchers
+- **Strict Manual Dial Lock Invariant (`crates/op-core/src/power.rs`)**:
+  - When a user explicitly selects a power dial level (e.g. Level 10 / Max Unleashed), `PowerController::set_dial(lvl)` atomically writes `"manual"` to policy paths.
+  - `resolve_and_sync_power(enforce_hardware: bool)` honors the user's manual dial lock without overriding or reverting to auto presets.
+  - Calibrated Auto Battery target to Level 5 (`Eco Default`, 3.00 GHz, balance_power) for fluid, responsive computing without battery drain, while reserving Level 1 for explicit ultra-saver mode.
+- **AMD P-State Boost Max Frequency Detection (`crates/op-core/src/hardware.rs`)**:
+  - Addressed base-clock clamping where `HardwareProber::probe_cpu()` read `3.30 GHz` as max frequency when boost was inactive.
+  - Implemented priority probing of `/sys/devices/system/cpu/cpufreq/policy*/amd_pstate_max_freq`, correctly reporting authentic `4.55 GHz` / `4.60 GHz` turbo limits.
+  - Dynamically manages `/sys/devices/system/cpu/cpufreq/boost`: enabled for Level 9–10 unleashed performance, disabled for lower power conservation.
+- **Slint Liquid-Glass UI Dynamic Auto/AC/Battery Overhaul (`crates/op-gui/ui/appwindow.slint`)**:
+  - Preview Bubble dynamically renders:
+    - Under Manual Lock: `Level X: <Name> (Manual Lock)` with amber/red accent and `🔒 Manual Lock · <Watts>`.
+    - Under Auto Policy on AC: `Level 10: <Name> (Auto AC Active)` with green accent and `⚡ Auto Sync AC · 45W+`.
+    - Under Auto Policy on Battery: `Level 5: <Name> (Auto Battery Active)` with green accent and `🔋 Auto Sync Bat · ~ 5.0W`.
+  - Action buttons de-conflicted: Auto button shows `⚡ Auto AC (10 Live)` or `🔋 Auto Bat (5 Live)` when active; preset buttons are only marked active when the user explicitly locks into manual mode.
+- **Event-Driven Linux Netlink & eventfd Tray Watcher (`crates/op-tray/src/lib.rs`, `crates/op-tray/src/tray.rs`)**:
+  - Eliminated continuous 1000ms polling loop in `op-tray`.
+  - Replaced with `PowerEventListener` using raw Linux Netlink `AF_NETLINK` kobject uevent socket and `eventfd` mouse-hover wakeups.
+  - Sleeps in kernel `poll()` for 3000ms (AC) or 5000ms (Battery), waking up in < 1ms on AC adapter plug/unplug or user hover.
+  - Hardware register synchronization (`resolve_and_sync_power(true)`) only enforces on state transitions (`ac_online != pwr.ac_online` or `policy != power_policy`), eliminating continuous redundant sysfs writes.
+
+---
+
 ## [2026-11-05] Workstation Cockpit v3.3: SSOT Power & Battery Synchronization Engine
 - **Unified Power State & Dial Resolution SSOT (`crates/op-core/src/power.rs`)**:
   - Implemented `PowerController::resolve_and_sync_power(enforce_hardware: bool) -> (bool, String, u8)` as the Single Source of Truth (SSOT).

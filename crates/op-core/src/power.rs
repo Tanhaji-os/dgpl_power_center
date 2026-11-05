@@ -1,6 +1,11 @@
 use std::fs;
 use std::path::Path;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
+
+static CACHED_AC: RwLock<Option<(bool, Instant)>> = RwLock::new(None);
+static CACHED_BATTERY: RwLock<Option<((u8, String, f32, f32, f32), Instant)>> = RwLock::new(None);
 
 #[derive(Debug, Clone, Copy)]
 pub struct DialConfig {
@@ -141,8 +146,37 @@ impl PowerStatus {
 pub struct PowerController;
 
 impl PowerController {
-    /// Read AC adapter online status with multi-supply fallback and desktop/VM detection
+    /// Invalidate hardware cached power status (called on Netlink uevent or manual user interaction)
+    pub fn invalidate_hardware_cache() {
+        if let Ok(mut guard) = CACHED_AC.write() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = CACHED_BATTERY.write() {
+            *guard = None;
+        }
+    }
+
+    /// Read AC adapter online status with multi-supply fallback, desktop/VM detection, and 2-second caching
     pub fn is_ac_online() -> bool {
+        {
+            if let Ok(guard) = CACHED_AC.read() {
+                if let Some((online, inst)) = *guard {
+                    if inst.elapsed() < Duration::from_millis(2000) {
+                        return online;
+                    }
+                }
+            }
+        }
+
+        let online = Self::probe_ac_online_raw();
+        if let Ok(mut guard) = CACHED_AC.write() {
+            *guard = Some((online, Instant::now()));
+        }
+        online
+    }
+
+    /// Live hardware probe of AC adapter online status without cache
+    fn probe_ac_online_raw() -> bool {
         let ps_dir = Path::new("/sys/class/power_supply");
         if let Ok(entries) = fs::read_dir(ps_dir) {
             let mut found_any = false;
@@ -189,8 +223,27 @@ impl PowerController {
         Self::find_battery_dirs().into_iter().next()
     }
 
-    /// Read live battery telemetry with exact Wh energy counters, multi-battery summing, and unit auto-conversion
+    /// Read live battery telemetry with 5-second caching to eliminate HP ACPI AML embedded controller D-state delays
     pub fn get_battery_info() -> (u8, String, f32, f32, f32) {
+        {
+            if let Ok(guard) = CACHED_BATTERY.read() {
+                if let Some((ref info, inst)) = *guard {
+                    if inst.elapsed() < Duration::from_millis(5000) {
+                        return info.clone();
+                    }
+                }
+            }
+        }
+
+        let info = Self::probe_battery_info_raw();
+        if let Ok(mut guard) = CACHED_BATTERY.write() {
+            *guard = Some((info.clone(), Instant::now()));
+        }
+        info
+    }
+
+    /// Live hardware probe of battery telemetry with exact Wh energy counters, multi-battery summing, and unit auto-conversion
+    fn probe_battery_info_raw() -> (u8, String, f32, f32, f32) {
         let bat_dirs = Self::find_battery_dirs();
         if bat_dirs.is_empty() {
             // Desktop or VM without battery
@@ -306,7 +359,7 @@ impl PowerController {
         let policy = Self::get_power_policy();
 
         let target_level = if policy == "auto" {
-            if is_ac { 10 } else { 1 }
+            if is_ac { 10 } else { 5 }
         } else {
             Self::read_persisted_dial_level().unwrap_or(if is_ac { 10 } else { 5 })
         };
@@ -476,6 +529,13 @@ impl PowerController {
         // Dynamically calibrated target frequency
         let target_freq = profile.dial_frequencies_khz[(level - 1) as usize];
 
+        // Manage CPU boost for top performance vs battery conservation
+        let boost_path = Path::new("/sys/devices/system/cpu/cpufreq/boost");
+        if boost_path.exists() {
+            let boost_val = if level >= 9 { "1" } else { "0" };
+            let _ = fs::write(boost_path, boost_val.as_bytes());
+        }
+
         // Write scaling_max_freq and EPP across all available CPU policies/cores if cpufreq exists
         if profile.has_cpufreq {
             let policy_dir = Path::new("/sys/devices/system/cpu/cpufreq");
@@ -545,6 +605,7 @@ impl PowerController {
 
     /// Set power dial level (1–10) across all CPU policies; implicitly locks policy to manual
     pub fn set_dial(level: u8) -> Result<(), String> {
+        Self::invalidate_hardware_cache();
         // Explicit dial level selection locks policy to manual
         for path in power_policy_paths() {
             let _ = fs::write(&path, "manual");

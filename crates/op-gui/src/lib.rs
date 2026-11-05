@@ -286,10 +286,10 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
     // Initial load
     update_ui();
 
-    // 1-Second Precision Slint Timer for live smooth updates
+    // 2-Second Precision Slint Timer for live smooth updates without ACPI thrashing
     let timer = slint::Timer::default();
     let update_ui_timer = update_ui.clone();
-    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
+    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(2000), move || {
         update_ui_timer();
     });
 
@@ -351,7 +351,7 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = app_weak.upgrade() {
                 app.set_power_policy_str(p.clone().into());
                 let is_ac = PowerController::is_ac_online();
-                let target_lvl = if is_ac { 10 } else { 1 };
+                let target_lvl = if is_ac { 10 } else { 5 };
                 app.set_dial_level(target_lvl as i32);
                 let name = DIAL_CONFIGS[(target_lvl - 1) as usize].name;
                 app.set_dial_name_str(name.into());

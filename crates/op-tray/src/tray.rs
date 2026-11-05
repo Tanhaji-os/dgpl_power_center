@@ -118,8 +118,8 @@ impl OpTray {
         let override_setting = DisplayController::get_override_setting();
         let power_policy = PowerController::get_power_policy();
 
-        // Auto-sync power dial and display unconditionally when power_policy is "auto" (Level 10 on AC / Level 1 on Battery)
-        if power_policy == "auto" {
+        // Event-driven auto power sync: only enforce hardware registers on state transition (AC/battery switch or policy change)
+        if power_policy == "auto" && (self.ac_online != pwr.ac_online || self.power_policy != power_policy) {
             let _ = PowerController::resolve_and_sync_power(true);
         }
 
@@ -211,7 +211,6 @@ impl Tray for OpTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
-        Self::mark_hover_active();
         let hw = HardwareProber::get_or_probe();
         let gpu_str = if !hw.has_dgpu {
             "iGPU Only (0.0W dGPU)".to_string()
@@ -282,7 +281,6 @@ impl Tray for OpTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        Self::mark_hover_active();
         let hw = HardwareProber::get_or_probe();
         let lvl = self.dial_level.unwrap_or(5);
         let mut items: Vec<MenuItem<Self>> = Vec::new();

@@ -265,8 +265,9 @@ impl HardwareProber {
             };
 
             if let Some(dir) = active_dir {
-                // Probe core max freq
-                let cur_max = fs::read_to_string(dir.join("cpuinfo_max_freq"))
+                // Probe core max freq (checks AMD P-State boost max, then standard cpuinfo/scaling max)
+                let cur_max = fs::read_to_string(dir.join("amd_pstate_max_freq"))
+                    .or_else(|_| fs::read_to_string(dir.join("cpuinfo_max_freq")))
                     .or_else(|_| fs::read_to_string(dir.join("scaling_max_freq")))
                     .ok()
                     .and_then(|s| s.trim().parse::<u32>().ok());
