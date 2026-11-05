@@ -335,13 +335,17 @@ fn test_dimension_8_app_hibernation_and_cgroup_freeze_lifecycle() {
         "Process not in audio_pids is not automatically exempt"
     );
 
-    // 4. System Services & Developer Tools Exemption
+    // 4. System Services, Hotkey Handlers & Developer Tools Exemption
     assert!(HibernationController::is_exempt("app-antigravity-ide.service", &[100], &HashSet::new()));
     assert!(HibernationController::is_exempt("app-qterminal.service", &[101], &HashSet::new()));
     assert!(HibernationController::is_exempt("app-systemd.scope", &[1], &HashSet::new()));
     assert!(HibernationController::is_exempt("pipewire", &[102], &HashSet::new()));
     assert!(HibernationController::is_exempt("wireplumber", &[103], &HashSet::new()));
     assert!(HibernationController::is_exempt("kwin_wayland", &[104], &HashSet::new()));
+    assert!(HibernationController::is_exempt("app-org.kde.spectacle-1234.scope", &[105], &HashSet::new()), "Spectacle must be strictly exempt");
+    assert!(HibernationController::is_exempt("flameshot", &[106], &HashSet::new()), "Flameshot must be strictly exempt");
+    assert!(HibernationController::is_exempt("app-krunner.scope", &[107], &HashSet::new()), "KRunner must be strictly exempt");
+    assert!(HibernationController::is_exempt("klipper", &[108], &HashSet::new()), "Klipper must be strictly exempt");
 
     // 5. App Slice Cgroup Directory Resolution
     let app_slice = HibernationController::get_app_slice_dir();

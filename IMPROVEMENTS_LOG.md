@@ -2,6 +2,9 @@
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
 ## [2026-11-05] Workstation Cockpit v3.7: SQLite WAL Whitelisting, Immediate Unfreeze & Desktop Freeze Notifications
+- **Hidden Background Daemons & Hotkey Utility Immunity Shield (`crates/op-core/src/hibernation.rs`)**:
+  - Identified critical edge case where passive background utilities that intentionally hide without active windows (`spectacle`, `flameshot`, `krunner`, `kglobalaccel`, `klipper`, `copyq`, `polkit`, `powerdevil`, `dunst`, `syncthing`) were vulnerable to being frozen on idle timeouts.
+  - Implemented multi-tier immunity checking both systemd cgroup slice directory names AND live process comms (`/proc/<pid>/comm`), guaranteeing that tools listening for global hotkeys (`PrintScreen`, `Meta+V`, `Alt+Space`) are never suspended in the background.
 - **SQLite WAL-Backed Persistence Engine (`crates/op-core/src/hibernation_db.rs`)**:
   - Implemented persistent SQLite database at `~/.config/op/hibernation.db` with WAL mode (`PRAGMA journal_mode=WAL;`), normal synchronous durability, and 5000ms busy timeout.
   - Eradicated cross-process database locking conflicts between `op tray` background systemd daemon and on-demand `op gui`/CLI commands.

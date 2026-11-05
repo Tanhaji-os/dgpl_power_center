@@ -285,14 +285,19 @@ impl HibernationController {
 
         let lower = cgroup_name.to_lowercase();
 
-        // 2. Core System Services Exemption
+        // 2. Core System Services, Hotkey Handlers & Background Daemons Exemption
         let system_exemptions = [
             "systemd", "dbus", "portal", "kwin", "plasma", "pipewire",
             "wireplumber", "op-power", "op-core", "dgpl-perm", "dgpl_perm",
             "ydotool", "geoclue", "dconf", "gnome-keyring", "kwallet", "kdeconnect",
-            "rclone", "at-spi", "pulseaudio", "bluetooth"
+            "rclone", "at-spi", "pulseaudio", "bluetooth",
+            // Hotkey & Background Utilities that hide in background
+            "spectacle", "flameshot", "krunner", "kglobalaccel", "klipper",
+            "copyq", "gpaste", "clipman", "polkit", "kscreen", "powerdevil",
+            "notification", "dunst", "mako", "syncthing", "warpinator",
+            "gpg-agent", "ssh-agent"
         ];
-        for ex in system_exemptions {
+        for ex in &system_exemptions {
             if lower.contains(ex) {
                 return true;
             }
@@ -304,9 +309,27 @@ impl HibernationController {
             "bash", "zsh", "qterminal", "konsole", "alacritty", "kitty",
             "wezterm", "gnome-terminal", "tmux"
         ];
-        for ex in dev_exemptions {
+        for ex in &dev_exemptions {
             if lower.contains(ex) {
                 return true;
+            }
+        }
+
+        // 4. Inspect each process binary comm in cgroup for system/dev exemptions
+        for pid in pids {
+            let comm_path = format!("/proc/{}/comm", pid);
+            if let Ok(comm) = fs::read_to_string(&comm_path) {
+                let comm_low = comm.trim().to_lowercase();
+                for ex in &system_exemptions {
+                    if comm_low.contains(ex) {
+                        return true;
+                    }
+                }
+                for ex in &dev_exemptions {
+                    if comm_low.contains(ex) {
+                        return true;
+                    }
+                }
             }
         }
 
