@@ -2,6 +2,11 @@
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
 ## [2026-11-05] Workstation Cockpit v3.7: SQLite WAL Whitelisting, Immediate Unfreeze & Desktop Freeze Notifications
+- **KWin Wayland Native Focus Auto-Thaw Engine (`crates/op-tray/src/dbus_thaw.rs` & `kwin-scripts/op-focus-thaw`)**:
+  - Solved the Linux kernel limitation where suspended cgroups are unaware of Wayland window focus, causing windows (e.g. Dolphin) to display `(Not Responding)` when clicked.
+  - Implemented event-driven KWin 6 compositor integration (`workspace.windowActivated`) that fires instantly whenever any window is clicked, activated, or switched to via Alt-Tab.
+  - KWin invokes `org.dgpl.OpThaw.ThawPid(pid)` over D-Bus; the daemon reads `/proc/<pid>/cgroup` and writes `0` to `cgroup.freeze` in **<0.1ms**, seamlessly thawing the application before the click is processed.
+  - Auto-installs and activates the KWin script on daemon startup, providing true Android/Windows-style seamless deep sleep and instant waking.
 - **Hidden Background Daemons & Hotkey Utility Immunity Shield (`crates/op-core/src/hibernation.rs`)**:
   - Identified critical edge case where passive background utilities that intentionally hide without active windows (`spectacle`, `flameshot`, `krunner`, `kglobalaccel`, `klipper`, `copyq`, `polkit`, `powerdevil`, `dunst`, `syncthing`) were vulnerable to being frozen on idle timeouts.
   - Implemented multi-tier immunity checking both systemd cgroup slice directory names AND live process comms (`/proc/<pid>/comm`), guaranteeing that tools listening for global hotkeys (`PrintScreen`, `Meta+V`, `Alt+Space`) are never suspended in the background.

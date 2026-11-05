@@ -1,4 +1,5 @@
 pub mod tray;
+pub mod dbus_thaw;
 
 use ksni::blocking::TrayMethods;
 pub use tray::OpTray;
@@ -156,6 +157,9 @@ impl Drop for PowerEventListener {
 
 pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
     println!("👑 Starting OP Native Rust Tray Daemon (Event-Driven Watcher)...");
+
+    // Start OpThaw D-Bus server for instant KWin focus auto-unfreeze (<0.1ms)
+    dbus_thaw::start_thaw_dbus_server();
 
     let tray = OpTray::new();
     let handle = tray

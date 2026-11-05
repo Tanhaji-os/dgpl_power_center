@@ -3720,6 +3720,7 @@ dependencies = [
  "op-tune",
  "serde",
  "serde_json",
+ "zbus",
 ]
 
 [[package]]

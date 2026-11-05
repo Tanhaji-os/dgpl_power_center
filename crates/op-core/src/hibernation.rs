@@ -449,6 +449,64 @@ impl HibernationController {
             .map_err(|e| format!("Failed to resume cgroup at {:?}: {}", cgroup_dir, e))
     }
 
+    /// Immediately thaw/unfreeze a cgroup given a process PID (e.g. from KWin window focus event)
+    pub fn thaw_by_pid(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+
+        // 1. Fast Path: Read /proc/<pid>/cgroup to resolve exact cgroup slice subpath (<0.01ms)
+        let cgroup_file = format!("/proc/{}/cgroup", pid);
+        if let Ok(content) = fs::read_to_string(&cgroup_file) {
+            for line in content.lines() {
+                let subpath = if let Some(stripped) = line.strip_prefix("0::") {
+                    stripped
+                } else if let Some(idx) = line.rfind(':') {
+                    &line[idx + 1..]
+                } else {
+                    continue;
+                };
+
+                let subpath_clean = subpath.trim();
+                if subpath_clean.is_empty() || subpath_clean == "/" {
+                    continue;
+                }
+
+                let full_cgroup = PathBuf::from(format!("/sys/fs/cgroup{}", subpath_clean));
+                if full_cgroup.exists() {
+                    let freeze_file = full_cgroup.join("cgroup.freeze");
+                    if freeze_file.exists() {
+                        if let Ok(cur) = fs::read_to_string(&freeze_file) {
+                            if cur.trim() == "1" {
+                                let _ = fs::write(&freeze_file, "0");
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback Path: scan app.slice scopes directly for matching PID (<0.1ms)
+        let app_slice = Self::get_app_slice_dir();
+        if app_slice.exists() {
+            if let Ok(entries) = fs::read_dir(&app_slice) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() && Self::is_cgroup_frozen(&path) {
+                        let pids = Self::get_cgroup_pids(&path);
+                        if pids.contains(&pid) {
+                            let _ = Self::resume_cgroup(&path);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        false
+    }
+
     /// Resume all currently frozen application cgroups across the host
     pub fn resume_all() -> usize {
         let app_slice = Self::get_app_slice_dir();

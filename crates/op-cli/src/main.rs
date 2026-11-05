@@ -968,8 +968,22 @@ fn handle_hibernate(action: Option<String>, param: Option<String>, extra: Option
             }
             println!("Current inactivity threshold: {} seconds", HibernationController::get_inactivity_threshold());
         }
+        "thaw-pid" | "wake-pid" => {
+            if let Some(p) = param {
+                if let Ok(pid) = p.parse::<u32>() {
+                    let thawed = HibernationController::thaw_by_pid(pid);
+                    if thawed {
+                        println!("⚡ Successfully thawed process PID {}", pid);
+                    } else {
+                        println!("ℹ️ PID {} was not frozen or already active", pid);
+                    }
+                    return;
+                }
+            }
+            eprintln!("Usage: op hibernate thaw-pid <pid>");
+        }
         other => {
-            eprintln!("Unknown action '{}'. Valid actions: status, auto, always, disabled, wake [app], timeout <mins>, whitelist [list|add|remove <app>]", other);
+            eprintln!("Unknown action '{}'. Valid actions: status, auto, always, disabled, wake [app], timeout <mins>, whitelist [list|add|remove <app>], thaw-pid <pid>", other);
         }
     }
 }

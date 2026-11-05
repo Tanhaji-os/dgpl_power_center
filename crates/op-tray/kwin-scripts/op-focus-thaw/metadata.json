@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Description": "Instantly unfreezes hibernated applications upon window focus or click",
+        "Icon": "preferences-system-power-symbolic",
+        "Id": "op-focus-thaw",
+        "Name": "OP Hibernation Focus Auto-Thaw",
+        "Authors": [{ "Name": "DGPL" }]
+    },
+    "X-Plasma-API": "javascript"
+}
