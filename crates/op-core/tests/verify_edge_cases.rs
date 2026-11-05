@@ -457,3 +457,50 @@ fn test_dimension_9_hibernation_sqlite_db_and_whitelisting() {
     let _ = fs::remove_file(format!("{}-wal", test_db_path.display()));
     let _ = fs::remove_file(format!("{}-shm", test_db_path.display()));
 }
+
+#[test]
+fn test_dimension_10_freeze_thaw_by_pid_and_edge_cases() {
+    use op_core::{HibernationController, HibernationMode};
+
+    let _guard = HARDWARE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+
+    // 1. Boundary: PID 0 must return false immediately
+    assert!(!HibernationController::freeze_by_pid(0), "freeze_by_pid(0) must return false");
+    assert!(!HibernationController::thaw_by_pid(0), "thaw_by_pid(0) must return false");
+
+    // 2. Boundary: Non-existent PID must return false safely without panic
+    assert!(!HibernationController::freeze_by_pid(99_999_999), "Non-existent PID must return false");
+    assert!(!HibernationController::thaw_by_pid(99_999_999), "Non-existent PID must return false");
+
+    // 3. System Immunity: PID 1 (systemd / init) must NEVER freeze
+    assert!(!HibernationController::freeze_by_pid(1), "PID 1 must NEVER be frozen");
+
+    // 4. Developer / Test Process Immunity: Current test process MUST NEVER freeze
+    let my_pid = std::process::id();
+    assert!(!HibernationController::freeze_by_pid(my_pid), "Cargo test runner process must be strictly exempt");
+
+    // 5. Audio Immunity: Active audio PIDs are protected
+    let audio_pids = HibernationController::get_audio_playing_pids();
+    for &apid in &audio_pids {
+        assert!(!HibernationController::freeze_by_pid(apid), "Active audio PID must never freeze");
+    }
+
+    // 6. Mode Disabled Immunity: When mode is Disabled, freeze_by_pid must reject
+    let orig_mode = HibernationController::get_mode();
+    let _ = HibernationController::set_mode(HibernationMode::Disabled);
+    assert!(!HibernationController::freeze_by_pid(my_pid));
+
+    // 7. Verify evaluate_and_sync NEVER freezes running applications based on idle CPU
+    let _ = HibernationController::set_mode(HibernationMode::Auto);
+    let telem_before = HibernationController::evaluate_and_sync(5, false);
+    // Running evaluate_and_sync again must NOT increase frozen_count since no windows were minimized
+    let telem_after = HibernationController::evaluate_and_sync(5, false);
+    assert_eq!(telem_before.frozen_count, telem_after.frozen_count,
+               "evaluate_and_sync must NEVER freeze active applications based on CPU idle");
+
+    // 8. Idempotency: Calling thaw_by_pid on an already unfreezed process is safe
+    let _ = HibernationController::thaw_by_pid(my_pid);
+
+    // 9. Teardown: Restore prior mode
+    let _ = HibernationController::set_mode(orig_mode);
+}

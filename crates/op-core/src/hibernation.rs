@@ -5,6 +5,7 @@
 //! - DGPL-LAW-POWER-001 / DGPL-LAW-DESK-002: Zero-wake idle background freezing via Linux cgroup.freeze
 //! - PipeWire Audio-Immunity Shield: Never freeze applications actively playing audio
 //! - Sub-millisecond (<1ms) responsive unfreeze upon focus or user command
+//! - Minimize-Driven Freezing Law: Only applications whose windows are explicitly minimized enter deep sleep
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -295,7 +296,10 @@ impl HibernationController {
             "spectacle", "flameshot", "krunner", "kglobalaccel", "klipper",
             "copyq", "gpaste", "clipman", "polkit", "kscreen", "powerdevil",
             "notification", "dunst", "mako", "syncthing", "warpinator",
-            "gpg-agent", "ssh-agent"
+            "gpg-agent", "ssh-agent", "networkmanager", "wpa_supplicant",
+            "iio-sensor-proxy", "upower", "slurp", "grim", "swappy",
+            "peek", "simplescreenrecorder", "obs", "missioncenter",
+            "ksysguard", "btop", "htop", "systemsettings", "xwaylandvideobridge"
         ];
         for ex in &system_exemptions {
             if lower.contains(ex) {
@@ -315,7 +319,7 @@ impl HibernationController {
             }
         }
 
-        // 4. Inspect each process binary comm in cgroup for system/dev exemptions
+        // 4. Inspect each process binary comm and cmdline in cgroup for system/dev exemptions
         for pid in pids {
             let comm_path = format!("/proc/{}/comm", pid);
             if let Ok(comm) = fs::read_to_string(&comm_path) {
@@ -327,6 +331,21 @@ impl HibernationController {
                 }
                 for ex in &dev_exemptions {
                     if comm_low.contains(ex) {
+                        return true;
+                    }
+                }
+            }
+
+            let cmdline_path = format!("/proc/{}/cmdline", pid);
+            if let Ok(cmd) = fs::read_to_string(&cmdline_path) {
+                let cmd_low = cmd.to_lowercase();
+                for ex in &system_exemptions {
+                    if cmd_low.contains(ex) {
+                        return true;
+                    }
+                }
+                for ex in &dev_exemptions {
+                    if cmd_low.contains(ex) {
                         return true;
                     }
                 }
@@ -476,12 +495,8 @@ impl HibernationController {
                 if full_cgroup.exists() {
                     let freeze_file = full_cgroup.join("cgroup.freeze");
                     if freeze_file.exists() {
-                        if let Ok(cur) = fs::read_to_string(&freeze_file) {
-                            if cur.trim() == "1" {
-                                let _ = fs::write(&freeze_file, "0");
-                                return true;
-                            }
-                        }
+                        let _ = fs::write(&freeze_file, "0");
+                        return true;
                     }
                 }
             }
@@ -493,11 +508,95 @@ impl HibernationController {
             if let Ok(entries) = fs::read_dir(&app_slice) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_dir() && Self::is_cgroup_frozen(&path) {
+                    if path.is_dir() {
                         let pids = Self::get_cgroup_pids(&path);
                         if pids.contains(&pid) {
                             let _ = Self::resume_cgroup(&path);
                             return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        false
+    }
+
+    /// Immediately freeze a cgroup given a process PID (e.g. from KWin window minimize event)
+    pub fn freeze_by_pid(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+
+        let mode = Self::get_mode();
+        if mode == HibernationMode::Disabled {
+            return false;
+        }
+
+        // Check audio immunity
+        let audio_pids = Self::get_audio_playing_pids();
+        if audio_pids.contains(&pid) {
+            return false;
+        }
+
+        // Read /proc/<pid>/cgroup to resolve exact cgroup slice subpath
+        let cgroup_file = format!("/proc/{}/cgroup", pid);
+        if let Ok(content) = fs::read_to_string(&cgroup_file) {
+            for line in content.lines() {
+                let subpath = if let Some(stripped) = line.strip_prefix("0::") {
+                    stripped
+                } else if let Some(idx) = line.rfind(':') {
+                    &line[idx + 1..]
+                } else {
+                    continue;
+                };
+
+                let subpath_clean = subpath.trim();
+                if subpath_clean.is_empty() || subpath_clean == "/" {
+                    continue;
+                }
+
+                // Verify it's an app scope or service (never freeze system slice roots)
+                if !subpath_clean.contains("app.slice") && !subpath_clean.contains("app-") {
+                    continue;
+                }
+
+                let full_cgroup = PathBuf::from(format!("/sys/fs/cgroup{}", subpath_clean));
+                if full_cgroup.exists() {
+                    let cgroup_name = full_cgroup.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let pids = Self::get_cgroup_pids(&full_cgroup);
+
+                    // Check if exempt (system services, hotkey tools, whitelisted apps)
+                    if Self::is_exempt(cgroup_name, &pids, &audio_pids) {
+                        return false;
+                    }
+
+                    let freeze_file = full_cgroup.join("cgroup.freeze");
+                    if freeze_file.exists() {
+                        if let Ok(cur) = fs::read_to_string(&freeze_file) {
+                            if cur.trim() == "0" {
+                                if fs::write(&freeze_file, "1").is_ok() {
+                                    let display_name = Self::resolve_display_name(cgroup_name, &pids);
+
+                                    // Record event in SQLite database
+                                    if let Some(db) = Self::get_db() {
+                                        db.record_freeze_event(cgroup_name, &display_name);
+                                    }
+
+                                    // Desktop notification
+                                    let _ = Command::new("notify-send")
+                                        .args([
+                                            "-a", "OP Power",
+                                            "-i", "preferences-system-power-symbolic",
+                                            "-u", "low",
+                                            "❄️ App Deep Sleep",
+                                            &format!("[{}] enters deep sleep while minimized. Click window to wake.", display_name),
+                                        ])
+                                        .spawn();
+
+                                    return true;
+                                }
+                            }
                         }
                     }
                 }
@@ -528,8 +627,10 @@ impl HibernationController {
         resumed_count
     }
 
-    /// Periodic evaluation loop called by background daemon or UI
-    /// Evaluates inactive application scopes and manages deep sleep states
+    /// Periodic telemetry and safety synchronization loop
+    /// Monitors frozen applications and resumes them if policies change or audio begins.
+    /// In accordance with the Minimize-Driven Freezing Law, this supervisor NEVER freezes
+    /// active, unminimized, or visible application windows based on idle CPU.
     pub fn evaluate_and_sync(power_dial_level: u8, is_ac_online: bool) -> HibernationTelemetry {
         let mode = Self::get_mode();
         let timeout_secs = Self::get_inactivity_threshold();
@@ -574,13 +675,6 @@ impl HibernationController {
         };
 
         let audio_pids = Self::get_audio_playing_pids();
-        let now = Instant::now();
-
-        // Retrieve or initialize tracking cache
-        let mut activity_map = {
-            let guard = CGROUP_ACTIVITY.read().ok();
-            guard.and_then(|g| g.clone()).unwrap_or_default()
-        };
 
         if let Ok(entries) = fs::read_dir(&app_slice) {
             for entry in entries.flatten() {
@@ -601,7 +695,6 @@ impl HibernationController {
 
                 let is_exempt = Self::is_exempt(&cgroup_name, &pids, &audio_pids);
                 let is_frozen = Self::is_cgroup_frozen(&path);
-                let cpu_usec = Self::get_cgroup_cpu_usage_usec(&path);
                 let memory_mb = Self::get_cgroup_memory_mb(&path);
                 let display_name = Self::resolve_display_name(&cgroup_name, &pids);
 
@@ -610,7 +703,6 @@ impl HibernationController {
                         // Immediately unfreeze if app became exempt (e.g. started playing music)
                         let _ = Self::resume_cgroup(&path);
                     }
-                    activity_map.remove(&cgroup_name);
                     continue;
                 }
 
@@ -628,59 +720,8 @@ impl HibernationController {
                             frozen_duration_secs: timeout_secs,
                         });
                     }
-                    continue;
-                }
-
-                // App is running and not exempt: check activity / CPU increment
-                if should_freeze {
-                    let entry = activity_map.entry(cgroup_name.clone()).or_insert((cpu_usec, now));
-                    let (prev_cpu, last_active) = *entry;
-
-                    // If CPU usage changed by > 50ms, the app had recent active compute
-                    if cpu_usec > prev_cpu + 50_000 {
-                        *entry = (cpu_usec, now);
-                    } else if last_active.elapsed() >= Duration::from_secs(timeout_secs) {
-                        // App has been idle without CPU or audio for > threshold: FREEZE!
-                        if Self::freeze_cgroup(&path).is_ok() {
-                            total_memory_mb += memory_mb;
-
-                            // 1. Desktop notification alerting the user
-                            let mins = timeout_secs / 60;
-                            let msg = if mins > 0 {
-                                format!("[{}] entered deep sleep (idle > {}m). Click window to wake.", display_name, mins)
-                            } else {
-                                format!("[{}] entered deep sleep. Click window to wake.", display_name)
-                            };
-                            let _ = Command::new("notify-send")
-                                .args([
-                                    "-a", "OP Power",
-                                    "-i", "preferences-system-power-symbolic",
-                                    "-u", "low",
-                                    "❄️ App Deep Sleep",
-                                    &msg,
-                                ])
-                                .spawn();
-
-                            // 2. Record freeze event in SQLite database
-                            if let Some(db) = Self::get_db() {
-                                db.record_freeze_event(&cgroup_name, &display_name);
-                            }
-
-                            frozen_apps.push(FrozenAppInfo {
-                                cgroup_name: cgroup_name.clone(),
-                                display_name,
-                                pids,
-                                memory_mb,
-                                frozen_duration_secs: 0,
-                            });
-                        }
-                    }
                 }
             }
-        }
-
-        if let Ok(mut guard) = CGROUP_ACTIVITY.write() {
-            *guard = Some(activity_map);
         }
 
         // Each frozen background application saves approximately 0.3W - 0.7W in context switches & wakeups

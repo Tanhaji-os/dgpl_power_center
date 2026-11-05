@@ -5,8 +5,30 @@ struct OpThaw;
 
 #[zbus::interface(name = "org.dgpl.OpThaw")]
 impl OpThaw {
-    fn thaw_pid(&self, pid: u32) -> bool {
+    /// Thaw/unfreeze application by PID using standard signed 32-bit integer (Qt/QJSEngine 'i')
+    fn thaw_pid(&self, pid: i32) -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        HibernationController::thaw_by_pid(pid as u32)
+    }
+
+    /// Freeze application by PID using standard signed 32-bit integer (Qt/QJSEngine 'i')
+    fn freeze_pid(&self, pid: i32) -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        HibernationController::freeze_by_pid(pid as u32)
+    }
+
+    /// Thaw/unfreeze application by PID using unsigned 32-bit integer ('u')
+    fn thaw_pid_u(&self, pid: u32) -> bool {
         HibernationController::thaw_by_pid(pid)
+    }
+
+    /// Freeze application by PID using unsigned 32-bit integer ('u')
+    fn freeze_pid_u(&self, pid: u32) -> bool {
+        HibernationController::freeze_by_pid(pid)
     }
 
     fn ping(&self) -> String {
@@ -20,9 +42,7 @@ pub fn ensure_kwin_script_installed() {
     let script_file = script_dir.join("main.js");
     let meta_file = std::path::PathBuf::from(&home).join(".local/share/kwin/scripts/op-focus-thaw/metadata.json");
 
-    if !script_file.exists() || !meta_file.exists() {
-        let _ = std::fs::create_dir_all(&script_dir);
-        let meta_content = r#"{
+    let meta_content = r#"{
     "KPackageStructure": "KWin/Script",
     "KPlugin": {
         "Description": "Instantly unfreezes hibernated applications upon window focus or click",
@@ -33,18 +53,28 @@ pub fn ensure_kwin_script_installed() {
     },
     "X-Plasma-API": "javascript"
 }"#;
-        let script_content = r#"console.info("OP-FOCUS-THAW: KWin Script active");
 
-workspace.windowActivated.connect(function(client) {
-    if (client && client.pid > 0) {
-        callDBus("org.dgpl.OpThaw", "/org/dgpl/OpThaw", "org.dgpl.OpThaw", "ThawPid", client.pid);
-    }
-});"#;
+    let script_content = include_str!("../kwin-scripts/op-focus-thaw/contents/code/main.js");
+
+    let needs_update = if !script_file.exists() || !meta_file.exists() {
+        true
+    } else {
+        match std::fs::read_to_string(&script_file) {
+            Ok(cur) => cur != script_content,
+            Err(_) => true,
+        }
+    };
+
+    if needs_update {
+        let _ = std::fs::create_dir_all(&script_dir);
         let _ = std::fs::write(&meta_file, meta_content);
         let _ = std::fs::write(&script_file, script_content);
 
         let _ = std::process::Command::new("kwriteconfig6")
             .args(["--file", "kwinrc", "--group", "Plugins", "--key", "op-focus-thawEnabled", "true"])
+            .status();
+        let _ = std::process::Command::new("busctl")
+            .args(["--user", "call", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", "op-focus-thaw"])
             .status();
         let _ = std::process::Command::new("busctl")
             .args(["--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"])
