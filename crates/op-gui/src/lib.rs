@@ -286,7 +286,6 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 hib_telem.frozen_apps.iter().map(|a| a.display_name.as_str()).collect::<Vec<_>>().join(", ")
             };
             app.set_hibernation_frozen_apps_str(apps_summary.into());
-            app.set_hibernation_audio_shield_active(true);
         }
     };
 

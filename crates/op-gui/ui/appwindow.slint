@@ -300,7 +300,6 @@ export component AppWindow inherits Window {
     in-out property <int> hibernation_frozen_count: 0;
     in-out property <string> hibernation_saved_watts_str: "0.0 W";
     in-out property <string> hibernation_frozen_apps_str: "None";
-    in-out property <bool> hibernation_audio_shield_active: true;
 
     callback set_hibernation_mode(string);
     callback set_hibernation_timeout(int);
@@ -1192,25 +1191,13 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         spacing: 10px;
 
-                        // Subtitle & Status
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "Android-Style Inactive App Freezer · 0.0% Idle CPU";
-                                font-size: 10px;
-                                font-weight: 700;
-                                color: #8c96b5;
-                                letter-spacing: 0.5px;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { }
-                            Text {
-                                text: root.hibernation_audio_shield_active ? "🛡️ Audio-Immunity Active" : "";
-                                font-size: 10px;
-                                font-weight: 700;
-                                color: #00e676;
-                                vertical-alignment: center;
-                            }
+                        // Subtitle
+                        Text {
+                            text: "Android-Style Inactive App Freezer · 0.0% Idle CPU · RAM Pinned";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #8c96b5;
+                            letter-spacing: 0.5px;
                         }
 
                         // Mode Selector Buttons
