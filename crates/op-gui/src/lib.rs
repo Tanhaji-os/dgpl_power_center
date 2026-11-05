@@ -5,7 +5,7 @@ use op_core::{
     PcieController, PowerController, SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 use op_tune::SystemTuner;
-use slint::Color;
+use slint::{Color, ModelRc, VecModel};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -296,6 +296,32 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 whitelisted.iter().map(|w| w.display_name.as_str()).collect::<Vec<_>>().join(", ")
             };
             app.set_hibernation_whitelisted_apps_str(wh_str.into());
+
+            // Populate Interactive Frozen Process Model
+            let f_query = app.get_frozen_search_query().to_string().to_lowercase();
+            let mut f_items = Vec::new();
+            for f in &hib_telem.frozen_apps {
+                let pids_str = f.pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+                let first_pid = f.pids.first().copied().unwrap_or(0) as i32;
+                let is_wh = whitelisted.iter().any(|w| w.display_name.eq_ignore_ascii_case(&f.display_name));
+                let dur_str = format!("{}m", f.frozen_duration_secs / 60);
+
+                if !f_query.is_empty() && !f.display_name.to_lowercase().contains(&f_query) && !pids_str.contains(&f_query) {
+                    continue;
+                }
+
+                f_items.push(FrozenAppItem {
+                    cgroup_name: f.cgroup_name.clone().into(),
+                    display_name: f.display_name.clone().into(),
+                    pids_str: pids_str.into(),
+                    first_pid,
+                    memory_mb_str: format!("{:.0}", f.memory_mb).into(),
+                    duration_str: dur_str.into(),
+                    is_whitelisted: is_wh,
+                });
+            }
+            let frozen_model: ModelRc<FrozenAppItem> = std::rc::Rc::new(VecModel::from(f_items)).into();
+            app.set_frozen_apps_model(frozen_model);
         }
     };
 
@@ -844,6 +870,63 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_hibernation_whitelisted_count(0);
                 app.set_hibernation_whitelisted_apps_str("None".into());
                 app.set_banner_text(format!("🛡️ Cleared {} whitelisted exemption(s). All apps subject to deep sleep.", count).into());
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_thaw_single_app(move |pid| {
+            if pid > 0 {
+                let thawed = HibernationController::thaw_by_pid(pid as u32);
+                if let Some(app) = app_weak.upgrade() {
+                    if thawed {
+                        app.set_banner_text(format!("🔥 Woke up process PID {} instantly!", pid).into());
+                    } else {
+                        app.set_banner_text(format!("⚠️ Could not thaw PID {} (already awake or terminated).", pid).into());
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_toggle_app_whitelist(move |app_name| {
+            let app_name_str = app_name.as_str();
+            let whitelisted = HibernationController::list_whitelisted_apps();
+            let already_wh = whitelisted.iter().any(|w| w.display_name.eq_ignore_ascii_case(app_name_str));
+
+            if already_wh {
+                let _ = HibernationController::remove_from_whitelist(app_name_str);
+            } else {
+                let _ = HibernationController::whitelist_app(app_name_str, app_name_str);
+                let _ = HibernationController::resume_all();
+            }
+
+            if let Some(app) = app_weak.upgrade() {
+                let updated = HibernationController::list_whitelisted_apps();
+                app.set_hibernation_whitelisted_count(updated.len() as i32);
+                let wh_str = if updated.is_empty() {
+                    "None".to_string()
+                } else {
+                    updated.iter().map(|w| w.display_name.as_str()).collect::<Vec<_>>().join(", ")
+                };
+                app.set_hibernation_whitelisted_apps_str(wh_str.into());
+                if already_wh {
+                    app.set_banner_text(format!("🛡️ Removed [{}] from whitelist.", app_name_str).into());
+                } else {
+                    app.set_banner_text(format!("🛡️ Added [{}] to whitelist (never freeze).", app_name_str).into());
+                }
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_frozen_search_query(move |query| {
+            if let Some(app) = app_weak.upgrade() {
+                app.set_frozen_search_query(query);
             }
         });
     }

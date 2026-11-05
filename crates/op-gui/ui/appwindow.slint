@@ -1,4 +1,14 @@
-import { Button, Slider, HorizontalBox, VerticalBox, ScrollView } from "std-widgets.slint";
+import { Button, Slider, HorizontalBox, VerticalBox, ScrollView, LineEdit } from "std-widgets.slint";
+
+export struct FrozenAppItem {
+    cgroup_name: string,
+    display_name: string,
+    pids_str: string,
+    first_pid: int,
+    memory_mb_str: string,
+    duration_str: string,
+    is_whitelisted: bool,
+}
 
 component GlassCard inherits Rectangle {
     in property <string> title: "";
@@ -302,6 +312,14 @@ export component AppWindow inherits Window {
     in-out property <string> hibernation_frozen_apps_str: "None";
     in-out property <string> hibernation_whitelisted_apps_str: "None";
     in-out property <int> hibernation_whitelisted_count: 0;
+
+    // Interactive Frozen Process Model & Search
+    in-out property <[FrozenAppItem]> frozen_apps_model: [];
+    in-out property <string> frozen_search_query: "";
+
+    callback thaw_single_app(int);
+    callback toggle_app_whitelist(string);
+    callback set_frozen_search_query(string);
 
     callback set_hibernation_mode(string);
     callback set_hibernation_timeout(int);
@@ -1303,6 +1321,127 @@ export component AppWindow inherits Window {
                                 btn_color: #1a2c38;
                                 text_color: #00e5ff;
                                 clicked => { root.resume_all_hibernated_apps(); }
+                            }
+                        }
+
+                        // Search & Filter Bar for Frozen Apps
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 32px;
+
+                            Rectangle {
+                                background: #141829ee;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: f-search.has-focus ? #00e5ff : #262c40;
+                                horizontal-stretch: 1;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "🔍";
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    f-search := LineEdit {
+                                        placeholder-text: "Filter frozen applications...";
+                                        text: root.frozen_search_query;
+                                        edited(t) => { root.set_frozen_search_query(t); }
+                                    }
+
+                                    if root.frozen_search_query != "": Rectangle {
+                                        width: 16px;
+                                        height: 16px;
+                                        border-radius: 8px;
+                                        background: f-clear.has-hover ? #ff525244 : transparent;
+                                        y: (parent.height - self.height) / 2;
+
+                                        f-clear := TouchArea {
+                                            clicked => {
+                                                f-search.text = "";
+                                                root.set_frozen_search_query("");
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "✕";
+                                            font-size: 10px;
+                                            color: #ff8585;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Interactive Frozen Process List
+                        for f_app in root.frozen_apps_model: Rectangle {
+                            background: #141829ee;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: #262c40;
+                            height: 42px;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "❄️";
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+
+                                        Text {
+                                            text: f_app.display_name;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            color: #00e676;
+                                        }
+                                        Text {
+                                            text: "PIDs: " + f_app.pids_str + " · RAM Saved: " + f_app.memory_mb_str + " MB · Sleeping: " + f_app.duration_str;
+                                            font-size: 9px;
+                                            color: #8c96b5;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    ActionButton {
+                                        width: 100px;
+                                        text: "🔥 Wake / Thaw";
+                                        btn_color: #1a2c38;
+                                        text_color: #00e5ff;
+                                        clicked => { root.thaw_single_app(f_app.first_pid); }
+                                    }
+
+                                    ActionButton {
+                                        width: 110px;
+                                        text: f_app.is_whitelisted ? "🛡️ Immune (Active)" : "🛡️ Make Immune";
+                                        btn_color: f_app.is_whitelisted ? #1a3328 : #1f2336;
+                                        text_color: f_app.is_whitelisted ? #00e676 : #8c96b5;
+                                        clicked => { root.toggle_app_whitelist(f_app.display_name); }
+                                    }
+                                }
                             }
                         }
 
