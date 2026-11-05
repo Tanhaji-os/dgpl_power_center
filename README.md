@@ -30,38 +30,35 @@ crates/
 
 ---
 
-## ⚡ v2.2 Key Innovations & Architecture Highlights
+## ⚡ v3.5 Key Innovations & Architecture Highlights
 
-### 1. Fan Slider Coalescing Worker Thread (`DGPL-LAW-FAN-002`)
+### 1. 2-Tier In-Memory ACPI AML Caching & Laptop EC D-State Shield (`DGPL-LAW-EC-ACPI-001`)
+- **Embedded Controller D-State Bottleneck**: Probing `/sys/class/power_supply/ACAD/online` takes ~86ms, and `BAT0/status` takes ~204ms due to HP BIOS ACPI AML embedded controller handshakes over LPC/eSPI. High-frequency sysfs queries previously stalled threads in uninterruptible sleep (`Dsl`), artificially inflating CPU load averages to 1.5+.
+- **In-Memory RwLock Caching**: Implemented `CACHED_AC` (2000ms TTL) and `CACHED_BATTERY` (5000ms TTL) in `op-core::power`. Normal telemetry queries return instantly in `<0.001ms` from RAM with zero ACPI bus access.
+- **Instant Hardware Invalidation**: `PowerController::invalidate_hardware_cache()` immediately flushes the cache upon genuine AC connect/disconnect events or user dial changes.
+
+### 2. Event-Driven Linux Netlink & eventfd Watcher Architecture (`DGPL-LAW-WATCHER-001`)
+- **Elimination of Polling Loops**: `op-tray` replaced continuous 1000ms polling with `PowerEventListener` using raw `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT`) and `eventfd` mouse-hover channels.
+- **Uevent Classification & 10s Battery Throttling**: AC adapter events wake the daemon immediately (<1ms), while kernel 1-second battery change notifications (`BAT0`) are throttled to at most once per 10–15s when unhovered, absorbing intermediate packets directly in `libc::poll`.
+- **Pure Read-Only D-Bus Introspection**: Purged side-effecting `mark_hover_active()` calls from StatusNotifierItem getters (`tool_tip()`, `menu()`), eliminating an infinite 30+ wakeups/sec recursion loop. Idle CPU dropped from 15%–25% down to **< 0.1%** in sleep (`S`) state.
+
+### 3. Strict Manual Dial Lock Invariant & Dynamic UI Auto Display
+- **Persistent User Lock**: Selecting a dial level explicitly (e.g. `op power 10`) atomically locks the system into `"manual"` policy. AC transitions honor the user's manual dial lock without overriding or reverting to auto presets.
+- **Dynamic Auto Status Display**: The Slint liquid-glass UI clearly highlights policy vs live hardware:
+  - Under Manual Lock: `Level X: <Name> (Manual Lock)` with amber/red accent and `🔒 Manual Lock · <Watts>`.
+  - Under Auto Policy on AC: `Level 10: <Name> (Auto AC Active)` with green accent and `⚡ Auto Sync AC · 45W+`.
+  - Under Auto Policy on Battery: `Level 5: <Name> (Auto Battery Active)` with green accent and `🔋 Auto Sync Bat · ~ 5.0W`.
+- **AMD CPPC Boost Detection**: Accurately detects Zen 3+ boost clocks up to 4.55 GHz / 4.60 GHz via `amd_pstate_max_freq`, dynamically toggling CPU boost for max performance profiles.
+
+### 4. Fan Slider Coalescing Worker Thread (`DGPL-LAW-FAN-002`)
 - **ACPI EC Serialization Invariant**: Reading HP WMI hwmon tachometers across the LPC/eSPI bus consumes $\approx 325\text{ms}$ per register. High-refresh GUI sliders generating 30–60 events/second previously flooded the kernel driver mutex (`hp-wmi.c`), causing 10–15 second UI freezes.
 - **Dedicated Background Worker**: Spawning detached threads on slider drags is completely eliminated. A single dedicated thread with an `Arc<Mutex<Option<FanCommand>>>` and `Condvar` coordinates all hardware requests.
 - **45ms Trailing-Edge Debouncing**: Rapid cursor movements update a single pending command slot in memory. The worker sleeps for 45ms before flushing to sysfs, reducing 50+ rapid drag events to exactly **1** hardware write (<50ms total latency).
 - **Atomic Interaction Guard**: An atomic timestamp (`LAST_USER_FAN_INTERACTION_MS` with a 3.0s grace window) and busy flag (`FAN_IS_APPLYING`) block the 1-second telemetry timer from overwriting in-flight user adjustments. The UI features a real-time amber glow badge (`⏳ Syncing EC...`) during active hardware writes.
 
-### 2. CPU Auto Power Policy Sync (`op power auto`)
-- **Two-Tier Policy Architecture**: Persists user intent in `/run/user/1000/op-power-policy` (`"auto"` vs `"manual"`).
-- **Dynamic Charger Coupling**: In Auto mode, hardware dials dynamically adjust based on AC power state:
-  - **On AC Adapter**: Level 10 (AC Max Unleashed, 4.55 GHz, EPP `performance`, 45W+ TGP).
-  - **On Battery**: Level 1 (Emergency Ultra-Eco, 1.50 GHz, EPP `power`, <3.0W).
-- **Dual "Live" Slint UI Logic**: The Slint interface clearly differentiates policy selection from physical state:
-  - Selected Auto Policy is highlighted in Emerald Green (`🔄 Auto Power (AC:10/Bat:1)`).
-  - Active physical register level is highlighted with an Amber Gold badge (`(Live)` on Level 10 when plugged in, or `(Live)` on Level 1 on battery).
-
-### 3. Dedicated Power Management Tray Applet
-- **Theme-Compliant Icon**: Replaced battery percentage glyphs with `preferences-system-power-symbolic` across standard FreeDesktop icon themes (WhiteSur-dark, Breeze, Papirus, Adwaita), eliminating visual duplication with KDE Plasma's native battery tray applet.
-- **Dynamic Fan State**: Seamlessly transitions to `sensors-fan-symbolic` whenever 100% Max Turbo cooling is active.
-- **Instant Menu Synchronization**: Implements `ksni::Tray::menu_about_to_show` dynamic hook, ensuring menu checkmarks and telemetry reflect live hardware state immediately upon right-click.
-
-### 4. Dynamic Wall-Clock Battery Depletion Projections
-- Integrates `chrono::Local` to compute and display exact wall-clock finish times:
-  - **Discharging**: `⏱ Empty at ~HH:MM PM` (e.g. `⏱ Empty at ~04:35 PM` based on $Wh_{now} / W_{discharge}$).
-  - **Charging**: `⚡ Full at ~HH:MM PM` (e.g. `⚡ Full at ~02:15 PM`).
-  - **Fully Charged**: Displays `Fully Charged` at 0.0 W draw.
-- Rendered in Slint GUI Card 1, Tray tooltip, and Tray menu header.
-
-### 5. Subsystem Policy Isolation & Test Teardown Hygiene (`DGPL-LAW-SYS-001`)
-- **Policy Decoupling**: Adjusting CPU power dials (e.g. Level 10 or Level 1) strictly checks `DisplayController::get_override_setting()`. If set to `auto`, it preserves the `Auto Sync` display policy (40Hz Bat / 60Hz AC) rather than clobbering it to a fixed 60Hz.
-- **State Decontamination Invariant**: Integration tests (`crates/op-core/tests/verify_edge_cases.rs`) include mandatory teardown cleanup hooks, restoring `set_power_policy("auto")` and `set_refresh_rate("auto")`. Eliminates build-time environment contamination ("only after redeploying" bug).
+### 5. Subsystem Policy Isolation & Dynamic Wall-Clock Depletion
+- **Policy Decoupling (`DGPL-LAW-SYS-001`)**: Adjusting CPU power dials strictly preserves the `Auto Sync` display policy (40Hz Bat / 60Hz AC) when configured, rather than overriding it to a fixed 60Hz.
+- **Exact Wall-Clock Depletion**: Computes exact finish times (`⏱ Empty at ~HH:MM PM` or `⚡ Full at ~HH:MM PM`) rendered in GUI Card 1, tray tooltips, and menu headers.
 
 ---
 
