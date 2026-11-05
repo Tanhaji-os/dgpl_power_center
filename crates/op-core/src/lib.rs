@@ -6,6 +6,7 @@ pub mod telemetry;
 pub mod sensors;
 pub mod pcie;
 pub mod hardware;
+pub mod hibernation;
 
 pub use fan::{FanController, FanStatus};
 pub use power::{PowerController, PowerStatus, DIAL_CONFIGS};
@@ -15,6 +16,7 @@ pub use telemetry::{TelemetryCollector, FullTelemetry};
 pub use sensors::{SensorController, SensorStatus};
 pub use pcie::{PcieController, PcieDeviceStatus};
 pub use hardware::{HardwareProfile, HardwareProber};
+pub use hibernation::{HibernationController, HibernationMode, HibernationTelemetry, FrozenAppInfo};
 
 use std::path::PathBuf;
 

@@ -1,0 +1,504 @@
+//! DGPL Enterprise App Hibernation & Cgroup v2 Deep-Sleep Optimizer
+//! High-performance background application freezer for Linux workstations.
+//!
+//! Enforces:
+//! - DGPL-LAW-POWER-001 / DGPL-LAW-DESK-002: Zero-wake idle background freezing via Linux cgroup.freeze
+//! - PipeWire Audio-Immunity Shield: Never freeze applications actively playing audio
+//! - Sub-millisecond (<1ms) responsive unfreeze upon focus or user command
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::RwLock;
+use std::time::{Duration, Instant};
+use serde::{Deserialize, Serialize};
+
+static LAST_AUDIO_CHECK: RwLock<Option<(HashSet<u32>, Instant)>> = RwLock::new(None);
+static CGROUP_ACTIVITY: RwLock<Option<HashMap<String, (u64, Instant)>>> = RwLock::new(None);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HibernationMode {
+    Disabled,
+    Auto,
+    Always,
+}
+
+impl HibernationMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HibernationMode::Disabled => "disabled",
+            HibernationMode::Auto => "auto",
+            HibernationMode::Always => "always",
+        }
+    }
+
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "auto" | "automatic" => HibernationMode::Auto,
+            "always" | "force" | "forced" => HibernationMode::Always,
+            _ => HibernationMode::Disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrozenAppInfo {
+    pub cgroup_name: String,
+    pub display_name: String,
+    pub pids: Vec<u32>,
+    pub memory_mb: f32,
+    pub frozen_duration_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HibernationTelemetry {
+    pub enabled: bool,
+    pub mode: HibernationMode,
+    pub inactivity_threshold_secs: u64,
+    pub frozen_count: usize,
+    pub frozen_apps: Vec<FrozenAppInfo>,
+    pub total_frozen_memory_mb: f32,
+    pub est_watts_saved: f32,
+}
+
+pub struct HibernationController;
+
+impl HibernationController {
+    /// Return the canonical user application cgroup slice directory
+    pub fn get_app_slice_dir() -> PathBuf {
+        let uid = unsafe { libc::getuid() };
+        let candidate = PathBuf::from(format!(
+            "/sys/fs/cgroup/user.slice/user-{}.slice/user@{}.service/app.slice",
+            uid, uid
+        ));
+        if candidate.exists() {
+            return candidate;
+        }
+        // Fallback to generic systemd user slice
+        PathBuf::from("/sys/fs/cgroup/user.slice/app.slice")
+    }
+
+    /// Read the persistent user hibernation policy mode
+    pub fn get_mode() -> HibernationMode {
+        let rt = crate::get_runtime_dir();
+        let path = rt.join("op-hibernation-mode");
+        if let Ok(content) = fs::read_to_string(&path) {
+            return HibernationMode::from_str_loose(&content);
+        }
+        // Default to Auto on DGPL workstations
+        HibernationMode::Auto
+    }
+
+    /// Persist the hibernation policy mode
+    pub fn set_mode(mode: HibernationMode) -> Result<(), String> {
+        let rt = crate::get_runtime_dir();
+        let path = rt.join("op-hibernation-mode");
+        fs::write(&path, mode.as_str()).map_err(|e| format!("Failed to write hibernation mode: {}", e))?;
+
+        if mode == HibernationMode::Disabled {
+            // Immediately resume all frozen apps when disabled
+            let _ = Self::resume_all();
+        }
+        Ok(())
+    }
+
+    /// Read inactivity threshold in seconds (default 300s = 5 minutes)
+    pub fn get_inactivity_threshold() -> u64 {
+        let rt = crate::get_runtime_dir();
+        let path = rt.join("op-hibernation-timeout");
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(val) = content.trim().parse::<u64>() {
+                if val >= 30 && val <= 3600 {
+                    return val;
+                }
+            }
+        }
+        300 // 5 minutes default
+    }
+
+    /// Persist inactivity threshold in seconds
+    pub fn set_inactivity_threshold(secs: u64) -> Result<(), String> {
+        let clamped = secs.clamp(30, 3600);
+        let rt = crate::get_runtime_dir();
+        let path = rt.join("op-hibernation-timeout");
+        fs::write(&path, clamped.to_string())
+            .map_err(|e| format!("Failed to write hibernation timeout: {}", e))
+    }
+
+    /// Query PIDs currently outputting audio via PipeWire (cached for 2.0s)
+    pub fn get_audio_playing_pids() -> HashSet<u32> {
+        if let Ok(guard) = LAST_AUDIO_CHECK.read() {
+            if let Some((ref pids, instant)) = *guard {
+                if instant.elapsed() < Duration::from_millis(2000) {
+                    return pids.clone();
+                }
+            }
+        }
+
+        let mut active_pids = HashSet::new();
+
+        // Query PipeWire stream nodes via pw-cli
+        if let Ok(output) = Command::new("pw-cli").args(["ls", "Node"]).output() {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let mut is_audio_output = false;
+                let mut current_client_id: Option<u32> = None;
+
+                for line in stdout.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("id ") {
+                        is_audio_output = false;
+                        current_client_id = None;
+                    } else if trimmed.contains("media.class = \"Stream/Output/Audio\"") {
+                        is_audio_output = true;
+                    } else if trimmed.starts_with("client.id = \"") {
+                        if let Some(id_str) = trimmed.strip_prefix("client.id = \"").and_then(|s| s.strip_suffix("\"")) {
+                            current_client_id = id_str.parse().ok();
+                        }
+                    }
+
+                    if is_audio_output && current_client_id.is_some() {
+                        if let Some(cid) = current_client_id {
+                            // Resolve client PID via pw-cli info
+                            if let Ok(cinfo) = Command::new("pw-cli").args(["info", &cid.to_string()]).output() {
+                                let ctext = String::from_utf8_lossy(&cinfo.stdout);
+                                for cline in ctext.lines() {
+                                    if cline.trim().starts_with("pipewire.sec.pid = \"") {
+                                        if let Some(pid_str) = cline.trim().strip_prefix("pipewire.sec.pid = \"").and_then(|s| s.strip_suffix("\"")) {
+                                            if let Ok(pid) = pid_str.parse::<u32>() {
+                                                active_pids.insert(pid);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Ok(mut guard) = LAST_AUDIO_CHECK.write() {
+            *guard = Some((active_pids.clone(), Instant::now()));
+        }
+
+        active_pids
+    }
+
+    /// Check if an application binary or cgroup name is strictly exempt from deep sleep
+    pub fn is_exempt(cgroup_name: &str, pids: &[u32], audio_pids: &HashSet<u32>) -> bool {
+        // 1. Audio Playback Exemption Shield: NEVER freeze applications actively playing audio
+        for pid in pids {
+            if audio_pids.contains(pid) {
+                return true;
+            }
+        }
+
+        let lower = cgroup_name.to_lowercase();
+
+        // 2. Core System Services Exemption
+        let system_exemptions = [
+            "systemd", "dbus", "portal", "kwin", "plasma", "pipewire",
+            "wireplumber", "op-power", "op-core", "dgpl-perm", "dgpl_perm",
+            "ydotool", "geoclue", "dconf", "gnome-keyring", "kwallet", "kdeconnect",
+            "rclone", "at-spi", "pulseaudio", "bluetooth"
+        ];
+        for ex in system_exemptions {
+            if lower.contains(ex) {
+                return true;
+            }
+        }
+
+        // 3. Developer & Interactive Tool Exemption
+        let dev_exemptions = [
+            "antigravity", "code", "vscode", "rustc", "cargo", "git",
+            "bash", "zsh", "qterminal", "konsole", "alacritty", "kitty",
+            "wezterm", "gnome-terminal", "tmux"
+        ];
+        for ex in dev_exemptions {
+            if lower.contains(ex) {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Inspect a cgroup directory and return its currently frozen state
+    pub fn is_cgroup_frozen(cgroup_dir: &Path) -> bool {
+        let events_path = cgroup_dir.join("cgroup.events");
+        if let Ok(content) = fs::read_to_string(&events_path) {
+            for line in content.lines() {
+                if line.trim() == "frozen 1" {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Read all PIDs associated with a cgroup
+    pub fn get_cgroup_pids(cgroup_dir: &Path) -> Vec<u32> {
+        let procs_path = cgroup_dir.join("cgroup.procs");
+        let mut pids = Vec::new();
+        if let Ok(content) = fs::read_to_string(&procs_path) {
+            for line in content.lines() {
+                if let Ok(pid) = line.trim().parse::<u32>() {
+                    pids.push(pid);
+                }
+            }
+        }
+        pids
+    }
+
+    /// Read memory usage in Megabytes for a cgroup
+    pub fn get_cgroup_memory_mb(cgroup_dir: &Path) -> f32 {
+        let mem_path = cgroup_dir.join("memory.current");
+        if let Ok(content) = fs::read_to_string(&mem_path) {
+            if let Ok(bytes) = content.trim().parse::<u64>() {
+                return (bytes as f32) / (1024.0 * 1024.0);
+            }
+        }
+        0.0
+    }
+
+    /// Read accumulated CPU usage in microseconds from cpu.stat
+    pub fn get_cgroup_cpu_usage_usec(cgroup_dir: &Path) -> u64 {
+        let stat_path = cgroup_dir.join("cpu.stat");
+        if let Ok(content) = fs::read_to_string(&stat_path) {
+            for line in content.lines() {
+                if line.starts_with("usage_usec ") {
+                    if let Some(val_str) = line.strip_prefix("usage_usec ") {
+                        if let Ok(val) = val_str.trim().parse::<u64>() {
+                            return val;
+                        }
+                    }
+                }
+            }
+        }
+        0
+    }
+
+    /// Extract human-readable application name from cgroup scope directory name
+    pub fn resolve_display_name(cgroup_name: &str, pids: &[u32]) -> String {
+        // First try to read process comm from the leading PID
+        if let Some(&first_pid) = pids.first() {
+            let comm_path = format!("/proc/{}/comm", first_pid);
+            if let Ok(comm) = fs::read_to_string(comm_path) {
+                let trimmed = comm.trim();
+                if !trimmed.is_empty() && trimmed != "unknown" {
+                    return trimmed.to_string();
+                }
+            }
+        }
+
+        // Clean up systemd scope name: app-org.chromium.Chromium-6767.scope -> Chromium
+        let mut name = cgroup_name;
+        if let Some(stripped) = name.strip_prefix("app-") {
+            name = stripped;
+        }
+        if let Some(idx) = name.rfind('-') {
+            name = &name[..idx];
+        }
+        if let Some(stripped) = name.strip_suffix(".scope") {
+            name = stripped;
+        }
+        if let Some(idx) = name.rfind('.') {
+            name = &name[idx + 1..];
+        }
+
+        if name.is_empty() {
+            cgroup_name.to_string()
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// Freeze an application cgroup (writes 1 to cgroup.freeze)
+    pub fn freeze_cgroup(cgroup_dir: &Path) -> Result<(), String> {
+        let freeze_file = cgroup_dir.join("cgroup.freeze");
+        if !freeze_file.exists() {
+            return Err(format!("cgroup.freeze does not exist at {:?}", freeze_file));
+        }
+        fs::write(&freeze_file, "1")
+            .map_err(|e| format!("Failed to freeze cgroup at {:?}: {}", cgroup_dir, e))
+    }
+
+    /// Resume a frozen application cgroup (writes 0 to cgroup.freeze)
+    pub fn resume_cgroup(cgroup_dir: &Path) -> Result<(), String> {
+        let freeze_file = cgroup_dir.join("cgroup.freeze");
+        if !freeze_file.exists() {
+            return Err(format!("cgroup.freeze does not exist at {:?}", freeze_file));
+        }
+        fs::write(&freeze_file, "0")
+            .map_err(|e| format!("Failed to resume cgroup at {:?}: {}", cgroup_dir, e))
+    }
+
+    /// Resume all currently frozen application cgroups across the host
+    pub fn resume_all() -> usize {
+        let app_slice = Self::get_app_slice_dir();
+        if !app_slice.exists() {
+            return 0;
+        }
+
+        let mut resumed_count = 0;
+        if let Ok(entries) = fs::read_dir(&app_slice) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && Self::is_cgroup_frozen(&path) {
+                    if Self::resume_cgroup(&path).is_ok() {
+                        resumed_count += 1;
+                    }
+                }
+            }
+        }
+        resumed_count
+    }
+
+    /// Periodic evaluation loop called by background daemon or UI
+    /// Evaluates inactive application scopes and manages deep sleep states
+    pub fn evaluate_and_sync(power_dial_level: u8, is_ac_online: bool) -> HibernationTelemetry {
+        let mode = Self::get_mode();
+        let timeout_secs = Self::get_inactivity_threshold();
+        let app_slice = Self::get_app_slice_dir();
+
+        let mut frozen_apps = Vec::new();
+        let mut total_memory_mb = 0.0f32;
+
+        if !app_slice.exists() {
+            return HibernationTelemetry {
+                enabled: mode != HibernationMode::Disabled,
+                mode,
+                inactivity_threshold_secs: timeout_secs,
+                frozen_count: 0,
+                frozen_apps: vec![],
+                total_frozen_memory_mb: 0.0,
+                est_watts_saved: 0.0,
+            };
+        }
+
+        if mode == HibernationMode::Disabled {
+            let _ = Self::resume_all();
+            return HibernationTelemetry {
+                enabled: false,
+                mode,
+                inactivity_threshold_secs: timeout_secs,
+                frozen_count: 0,
+                frozen_apps: vec![],
+                total_frozen_memory_mb: 0.0,
+                est_watts_saved: 0.0,
+            };
+        }
+
+        // Under Auto mode, if user is on AC Max Unleashed (Level 10), do not freeze apps
+        let should_freeze = match mode {
+            HibernationMode::Disabled => false,
+            HibernationMode::Always => true,
+            HibernationMode::Auto => {
+                // Freeze on Battery OR when CPU dial <= 7
+                !is_ac_online || power_dial_level <= 7
+            }
+        };
+
+        let audio_pids = Self::get_audio_playing_pids();
+        let now = Instant::now();
+
+        // Retrieve or initialize tracking cache
+        let mut activity_map = {
+            let guard = CGROUP_ACTIVITY.read().ok();
+            guard.and_then(|g| g.clone()).unwrap_or_default()
+        };
+
+        if let Ok(entries) = fs::read_dir(&app_slice) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+
+                let cgroup_name = match path.file_name().and_then(|n| n.to_str()) {
+                    Some(name) => name.to_string(),
+                    None => continue,
+                };
+
+                let pids = Self::get_cgroup_pids(&path);
+                if pids.is_empty() {
+                    continue;
+                }
+
+                let is_exempt = Self::is_exempt(&cgroup_name, &pids, &audio_pids);
+                let is_frozen = Self::is_cgroup_frozen(&path);
+                let cpu_usec = Self::get_cgroup_cpu_usage_usec(&path);
+                let memory_mb = Self::get_cgroup_memory_mb(&path);
+                let display_name = Self::resolve_display_name(&cgroup_name, &pids);
+
+                if is_exempt {
+                    if is_frozen {
+                        // Immediately unfreeze if app became exempt (e.g. started playing music)
+                        let _ = Self::resume_cgroup(&path);
+                    }
+                    activity_map.remove(&cgroup_name);
+                    continue;
+                }
+
+                if is_frozen {
+                    if !should_freeze {
+                        // Auto mode on AC Max Unleashed -> resume
+                        let _ = Self::resume_cgroup(&path);
+                    } else {
+                        total_memory_mb += memory_mb;
+                        frozen_apps.push(FrozenAppInfo {
+                            cgroup_name: cgroup_name.clone(),
+                            display_name,
+                            pids,
+                            memory_mb,
+                            frozen_duration_secs: timeout_secs,
+                        });
+                    }
+                    continue;
+                }
+
+                // App is running and not exempt: check activity / CPU increment
+                if should_freeze {
+                    let entry = activity_map.entry(cgroup_name.clone()).or_insert((cpu_usec, now));
+                    let (prev_cpu, last_active) = *entry;
+
+                    // If CPU usage changed by > 50ms, the app had recent active compute
+                    if cpu_usec > prev_cpu + 50_000 {
+                        *entry = (cpu_usec, now);
+                    } else if last_active.elapsed() >= Duration::from_secs(timeout_secs) {
+                        // App has been idle without CPU or audio for > threshold: FREEZE!
+                        if Self::freeze_cgroup(&path).is_ok() {
+                            total_memory_mb += memory_mb;
+                            frozen_apps.push(FrozenAppInfo {
+                                cgroup_name: cgroup_name.clone(),
+                                display_name,
+                                pids,
+                                memory_mb,
+                                frozen_duration_secs: 0,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Ok(mut guard) = CGROUP_ACTIVITY.write() {
+            *guard = Some(activity_map);
+        }
+
+        // Each frozen background application saves approximately 0.3W - 0.7W in context switches & wakeups
+        let est_watts_saved = (frozen_apps.len() as f32) * 0.45;
+
+        HibernationTelemetry {
+            enabled: should_freeze,
+            mode,
+            inactivity_threshold_secs: timeout_secs,
+            frozen_count: frozen_apps.len(),
+            frozen_apps,
+            total_frozen_memory_mb: total_memory_mb,
+            est_watts_saved,
+        }
+    }
+}

@@ -297,3 +297,76 @@ fn test_dimension_7_pcie_granular() {
     let _ = PcieController::set_gpu_policy(&orig_gpu);
     let _ = PcieController::set_usb_policy(&orig_usb);
 }
+
+#[test]
+fn test_dimension_8_app_hibernation_and_cgroup_freeze_lifecycle() {
+    use op_core::{HibernationController, HibernationMode};
+    use std::collections::HashSet;
+
+    let _guard = HARDWARE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+
+    // 1. Boundary: Loose Mode Parsing
+    assert_eq!(HibernationMode::from_str_loose("auto"), HibernationMode::Auto);
+    assert_eq!(HibernationMode::from_str_loose("AUTOMATIC"), HibernationMode::Auto);
+    assert_eq!(HibernationMode::from_str_loose("always"), HibernationMode::Always);
+    assert_eq!(HibernationMode::from_str_loose("forced"), HibernationMode::Always);
+    assert_eq!(HibernationMode::from_str_loose("disabled"), HibernationMode::Disabled);
+    assert_eq!(HibernationMode::from_str_loose("off"), HibernationMode::Disabled);
+    assert_eq!(HibernationMode::from_str_loose("invalid_mode"), HibernationMode::Disabled);
+
+    // 2. Boundary: Inactivity Threshold Clamp Bounds
+    let orig_timeout = HibernationController::get_inactivity_threshold();
+    assert!(HibernationController::set_inactivity_threshold(10).is_ok());
+    assert_eq!(HibernationController::get_inactivity_threshold(), 30, "Values < 30s must clamp to 30s");
+    assert!(HibernationController::set_inactivity_threshold(5000).is_ok());
+    assert_eq!(HibernationController::get_inactivity_threshold(), 3600, "Values > 3600s must clamp to 3600s");
+    assert!(HibernationController::set_inactivity_threshold(300).is_ok());
+    assert_eq!(HibernationController::get_inactivity_threshold(), 300);
+
+    // 3. Audio Immunity Shield: Active Audio PIDs are strictly immune from deep sleep
+    let mut audio_pids = HashSet::new();
+    audio_pids.insert(12345);
+    assert!(
+        HibernationController::is_exempt("app-spotify-scope", &[12345], &audio_pids),
+        "Process playing audio MUST be strictly exempt from hibernation!"
+    );
+    assert!(
+        !HibernationController::is_exempt("app-spotify-scope", &[99999], &audio_pids),
+        "Process not in audio_pids is not automatically exempt"
+    );
+
+    // 4. System Services & Developer Tools Exemption
+    assert!(HibernationController::is_exempt("app-antigravity-ide.service", &[100], &HashSet::new()));
+    assert!(HibernationController::is_exempt("app-qterminal.service", &[101], &HashSet::new()));
+    assert!(HibernationController::is_exempt("app-systemd.scope", &[1], &HashSet::new()));
+    assert!(HibernationController::is_exempt("pipewire", &[102], &HashSet::new()));
+    assert!(HibernationController::is_exempt("wireplumber", &[103], &HashSet::new()));
+    assert!(HibernationController::is_exempt("kwin_wayland", &[104], &HashSet::new()));
+
+    // 5. App Slice Cgroup Directory Resolution
+    let app_slice = HibernationController::get_app_slice_dir();
+    assert!(app_slice.exists(), "User app.slice cgroup directory must exist on cgroup v2 Linux hosts");
+
+    // 6. Idempotent Policy Transitions
+    let orig_mode = HibernationController::get_mode();
+    assert!(HibernationController::set_mode(HibernationMode::Disabled).is_ok());
+    assert_eq!(HibernationController::get_mode(), HibernationMode::Disabled);
+
+    let telem_disabled = HibernationController::evaluate_and_sync(5, false);
+    assert!(!telem_disabled.enabled);
+    assert_eq!(telem_disabled.frozen_count, 0);
+
+    assert!(HibernationController::set_mode(HibernationMode::Auto).is_ok());
+    assert_eq!(HibernationController::get_mode(), HibernationMode::Auto);
+
+    let telem_auto = HibernationController::evaluate_and_sync(5, false);
+    assert!(telem_auto.enabled);
+
+    // 7. Emergency Resume All
+    let resumed = HibernationController::resume_all();
+    println!("Resumed {} apps during test teardown", resumed);
+
+    // 8. Mandatory Teardown: Restore user prior policies
+    let _ = HibernationController::set_mode(orig_mode);
+    let _ = HibernationController::set_inactivity_threshold(orig_timeout);
+}

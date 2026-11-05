@@ -92,6 +92,14 @@ enum Commands {
         extra: Option<String>,
     },
 
+    /// Android-Style Inactive App Deep Sleep & Cgroup Hibernation
+    Hibernate {
+        /// Action: status, auto, always, disabled, resume-all, timeout
+        action: Option<String>,
+        /// Optional timeout in minutes or target mode
+        param: Option<String>,
+    },
+
     /// Show CPU temperature and thermal health
     Temp,
 
@@ -156,6 +164,7 @@ fn main() {
         Some(Commands::Gpu { action, args }) => handle_gpu(action, args, cli.json),
         Some(Commands::Shield { target, action }) => handle_shield(target, action, cli.json),
         Some(Commands::Pcie { target, mode, extra }) => handle_pcie(target, mode, extra, cli.json),
+        Some(Commands::Hibernate { action, param }) => handle_hibernate(action, param, cli.json),
         Some(Commands::Temp) => handle_temp(cli.json),
         Some(Commands::Hardware { action, save }) => handle_hardware(action, save, cli.json),
         Some(Commands::Telemetry) | Some(Commands::Status) => handle_telemetry(cli.json),
@@ -799,6 +808,64 @@ fn handle_pcie(target: Option<String>, mode: Option<String>, extra: Option<Strin
         other => {
             eprintln!("Unknown pcie subcommand or device '{}'. Valid: list, eth, sd, wifi, gpu, set", other);
             std::process::exit(1);
+        }
+    }
+}
+
+fn handle_hibernate(action: Option<String>, param: Option<String>, json_output: bool) {
+    use op_core::{HibernationController, HibernationMode, PowerController};
+
+    let act = action.as_deref().unwrap_or("status");
+    match act {
+        "status" => {
+            let telem = HibernationController::evaluate_and_sync(PowerController::get_status().map(|s| s.level.unwrap_or(5)).unwrap_or(5), PowerController::is_ac_online());
+            if json_output {
+                println!("{}", serde_json::to_string_pretty(&telem).unwrap());
+            } else {
+                println!("❄️  APP DEEP SLEEP & CGROUP HIBERNATION");
+                println!("══════════════════════════════════════════════════════");
+                println!("├── Mode                    : {}", telem.mode.as_str());
+                println!("├── Inactivity Threshold    : {} seconds ({} mins)", telem.inactivity_threshold_secs, telem.inactivity_threshold_secs / 60);
+                println!("├── Frozen Applications     : {}", telem.frozen_count);
+                println!("├── Total Memory Pinned     : {:.1} MB", telem.total_frozen_memory_mb);
+                println!("├── Estimated Watts Saved   : {:.2} W", telem.est_watts_saved);
+                println!("└── PipeWire Audio Shield   : Active (Exempts active audio playback)");
+                if !telem.frozen_apps.is_empty() {
+                    println!("\n📦 Frozen Application List:");
+                    for app in &telem.frozen_apps {
+                        println!("  • {} ({}) — {:.1} MB | PIDs: {:?}", app.display_name, app.cgroup_name, app.memory_mb, app.pids);
+                    }
+                }
+            }
+        }
+        "auto" | "automatic" => {
+            let _ = HibernationController::set_mode(HibernationMode::Auto);
+            println!("✅ Hibernation mode set to 'auto' (Freezes idle apps on battery / eco mode)");
+        }
+        "always" | "force" => {
+            let _ = HibernationController::set_mode(HibernationMode::Always);
+            println!("✅ Hibernation mode set to 'always' (Freezes idle apps unconditionally)");
+        }
+        "disabled" | "off" => {
+            let _ = HibernationController::set_mode(HibernationMode::Disabled);
+            println!("🛑 Hibernation disabled. All frozen apps resumed.");
+        }
+        "resume-all" | "wake" | "unfreeze" => {
+            let count = HibernationController::resume_all();
+            println!("⚡ Resumed {} hibernated application(s) cleanly.", count);
+        }
+        "timeout" => {
+            if let Some(p) = param {
+                if let Ok(mins) = p.parse::<u64>() {
+                    let _ = HibernationController::set_inactivity_threshold(mins * 60);
+                    println!("⏱️  Inactivity threshold set to {} minutes ({}s)", mins, mins * 60);
+                    return;
+                }
+            }
+            println!("Current inactivity threshold: {} seconds", HibernationController::get_inactivity_threshold());
+        }
+        other => {
+            eprintln!("Unknown action '{}'. Valid actions: status, auto, always, disabled, resume-all, timeout <mins>", other);
         }
     }
 }

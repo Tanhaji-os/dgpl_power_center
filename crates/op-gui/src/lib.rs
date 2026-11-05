@@ -1,8 +1,8 @@
 slint::include_modules!();
 
 use op_core::{
-    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
-    SensorController, TelemetryCollector, DIAL_CONFIGS,
+    DisplayController, FanController, GpuController, HardwareProber, HibernationController, HibernationMode,
+    PcieController, PowerController, SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 use op_tune::SystemTuner;
 use slint::Color;
@@ -273,6 +273,20 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
             if (1..=10).contains(&lvl) {
                 app.set_dial_watts_str(DIAL_CONFIGS[(lvl - 1) as usize].est_watts.into());
             }
+
+            // Hibernation Telemetry
+            let hib_telem = HibernationController::evaluate_and_sync(lvl, pwr.ac_online);
+            app.set_hibernation_mode_str(hib_telem.mode.as_str().into());
+            app.set_hibernation_timeout_mins((hib_telem.inactivity_threshold_secs / 60) as i32);
+            app.set_hibernation_frozen_count(hib_telem.frozen_count as i32);
+            app.set_hibernation_saved_watts_str(format!("{:.1} W", hib_telem.est_watts_saved).into());
+            let apps_summary = if hib_telem.frozen_apps.is_empty() {
+                "None".to_string()
+            } else {
+                hib_telem.frozen_apps.iter().map(|a| a.display_name.as_str()).collect::<Vec<_>>().join(", ")
+            };
+            app.set_hibernation_frozen_apps_str(apps_summary.into());
+            app.set_hibernation_audio_shield_active(true);
         }
     };
 
@@ -739,6 +753,42 @@ pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 });
             });
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_hibernation_mode(move |mode_str| {
+            let m = HibernationMode::from_str_loose(&mode_str);
+            let _ = HibernationController::set_mode(m);
+            if let Some(app) = app_weak.upgrade() {
+                app.set_hibernation_mode_str(m.as_str().into());
+                app.set_banner_text(format!("❄️ Hibernation mode set to '{}'", m.as_str()).into());
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_set_hibernation_timeout(move |mins| {
+            let secs = (mins.clamp(1, 60) * 60) as u64;
+            let _ = HibernationController::set_inactivity_threshold(secs);
+            if let Some(app) = app_weak.upgrade() {
+                app.set_hibernation_timeout_mins(mins);
+                app.set_banner_text(format!("⏱️ Inactivity threshold set to {} minutes", mins).into());
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_resume_all_hibernated_apps(move || {
+            let resumed = HibernationController::resume_all();
+            if let Some(app) = app_weak.upgrade() {
+                app.set_hibernation_frozen_count(0);
+                app.set_hibernation_frozen_apps_str("None".into());
+                app.set_banner_text(format!("⚡ Resumed {} hibernated application(s) instantly!", resumed).into());
+            }
         });
     }
 

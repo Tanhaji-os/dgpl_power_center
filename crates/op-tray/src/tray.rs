@@ -6,8 +6,8 @@ use ksni::{
     ToolTip, Tray,
 };
 use op_core::{
-    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
-    SensorController, TelemetryCollector, DIAL_CONFIGS,
+    DisplayController, FanController, GpuController, HardwareProber, HibernationController, HibernationMode,
+    PcieController, PowerController, SensorController, TelemetryCollector, DIAL_CONFIGS,
 };
 
 static LAST_HOVER_EPOCH_MS: AtomicU64 = AtomicU64::new(0);
@@ -1012,6 +1012,71 @@ impl Tray for OpTray {
                 submenu: pcie_items,
                 ..Default::default()
             }.into()
+        );
+
+        items.push(MenuItem::Separator);
+
+        // 7. App Deep Sleep & Cgroup Hibernation Submenu
+        let hib_mode = HibernationController::get_mode();
+        let hib_telem = HibernationController::evaluate_and_sync(lvl, self.ac_online);
+        let hib_label = format!("❄️  App Deep Sleep: {} ({} frozen · {:.1}W saved)", hib_mode.as_str(), hib_telem.frozen_count, hib_telem.est_watts_saved);
+        let hib_items = vec![
+            StandardItem {
+                label: format!("Active Status: {} apps frozen (Saved: {:.1} W)", hib_telem.frozen_count, hib_telem.est_watts_saved),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            CheckmarkItem {
+                label: "🔄 Auto Power-Sync (Bat Only)".to_string(),
+                checked: hib_mode == HibernationMode::Auto,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = HibernationController::set_mode(HibernationMode::Auto);
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "⚡ Always Active (Force All Inactive)".to_string(),
+                checked: hib_mode == HibernationMode::Always,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = HibernationController::set_mode(HibernationMode::Always);
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "🛑 Disabled".to_string(),
+                checked: hib_mode == HibernationMode::Disabled,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = HibernationController::set_mode(HibernationMode::Disabled);
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            StandardItem {
+                label: "⚡ Wake Up All Apps Now".to_string(),
+                activate: Box::new(|this: &mut Self| {
+                    let _ = HibernationController::resume_all();
+                    this.update_power_state();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ];
+
+        items.push(
+            SubMenu {
+                label: hib_label,
+                submenu: hib_items,
+                ..Default::default()
+            }
+            .into(),
         );
 
         items.push(MenuItem::Separator);
