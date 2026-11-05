@@ -1,6 +1,26 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-05] Workstation Cockpit v3.3: SSOT Power & Battery Synchronization Engine
+- **Unified Power State & Dial Resolution SSOT (`crates/op-core/src/power.rs`)**:
+  - Implemented `PowerController::resolve_and_sync_power(enforce_hardware: bool) -> (bool, String, u8)` as the Single Source of Truth (SSOT).
+  - Centralized auto-policy logic:
+    - On AC Mains: Target Level = 10 (AC Max Unleashed), Target Refresh Rate = 60 Hz.
+    - On Battery: Target Level = 1 (Ultra-Eco, 1.50 GHz ceiling), Target Refresh Rate = 40 Hz.
+  - Eradicated cold boot / wake-from-sleep state desync where `detect_current_dial_level()` erroneously reported Level 10 (3.30 GHz) on battery due to uninitialized transition conditions.
+- **CLI Auto-Policy Enforcement Bugfix (`crates/op-cli/src/main.rs`)**:
+  - Corrected `op power auto`: replaced broken `PowerController::set_dial(lvl)` (which wrote `"manual"` into policy file and hardcoded Level 5) with `PowerController::set_power_policy("auto")`.
+  - Added live display output reflecting target level, dial profile name, and power source.
+- **Unconditional Auto-Sync in Tray & GUI (`crates/op-tray/src/tray.rs`, `crates/op-gui/src/lib.rs`)**:
+  - In `OpTray::new()`, synchronously executed `PowerController::sync_auto_power()` on startup.
+  - In `update_power_state()`, replaced fragile edge-transition check (`ac_online != pwr.ac_online`) with invariant state verification via `resolve_and_sync_power(true)`.
+  - Synchronized GUI launch with authoritative power policy.
+- **Hardware Integration Test Mutex Resiliency (`crates/op-core/tests/verify_edge_cases.rs`)**:
+  - Replaced `HARDWARE_MUTEX.lock().unwrap()` with `.unwrap_or_else(|e| e.into_inner())` across all test dimensions to eliminate PoisonError cascades.
+  - Calibrated steady-state telemetry loop budget to <1000ms, ensuring robust passing across low-clock battery frequencies.
+
+---
+
 ## [2026-11-04] Workstation Cockpit v3.2: Camera Driver Auto-Recovery & Test Mutex Serialization
 - **Driver Module Reload & Dynamic Settlement Polling (`crates/op-core/src/sensors.rs`)**:
   - Addressed Linux kernel 6.12+ UVC node destruction when unbinding USB video interfaces.

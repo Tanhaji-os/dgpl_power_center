@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use op_core::{
-    DisplayController, FanController, GpuController, HardwareProber, PcieController, PowerController,
-    SensorController, TelemetryCollector,
+    power::DIAL_CONFIGS, DisplayController, FanController, GpuController, HardwareProber,
+    PcieController, PowerController, SensorController, TelemetryCollector,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -395,14 +395,15 @@ fn handle_power(action: Option<String>, level: Option<u8>, json: bool) {
             println!("⚡ Engaged Level 10 (AC Max Unleashed - {}, Performance)", freq_str);
         }
         "bat" => {
-            let _ = PowerController::set_dial(6);
-            let freq_str = PowerController::get_dynamic_freq_str(6);
-            println!("⚡ Engaged Level 6 (Performance Light - {}, Balanced)", freq_str);
+            let _ = PowerController::set_dial(1);
+            let freq_str = PowerController::get_dynamic_freq_str(1);
+            println!("⚡ Engaged Level 1 (Ultra-Eco - {}, <3.0W target)", freq_str);
         }
         "auto" => {
-            let lvl = if PowerController::is_ac_online() { 10 } else { 5 };
-            let _ = PowerController::set_dial(lvl);
-            println!("⚡ Auto-configured to Level {} based on power source", lvl);
+            let _ = PowerController::set_power_policy("auto");
+            let (is_ac, _, lvl) = PowerController::resolve_and_sync_power(true);
+            let pwr_src = if is_ac { "AC Mains" } else { "Battery" };
+            println!("⚡ Auto-Policy Engaged: Synchronized to Level {} ({}) based on {}", lvl, DIAL_CONFIGS[(lvl - 1) as usize].name, pwr_src);
         }
         "ultra" => {
             let _ = PowerController::set_dial(1);

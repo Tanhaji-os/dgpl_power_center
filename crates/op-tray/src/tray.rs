@@ -38,13 +38,28 @@ pub struct OpTray {
 
 impl OpTray {
     pub fn new() -> Self {
+        // Enforce user saved hardware privacy and PCIe policies on startup
+        let _ = SensorController::enforce_saved_policies();
+        let _ = PcieController::enforce_saved_policies();
+
+        // Enforce auto power sync on tray startup
+        if PowerController::get_power_policy() == "auto" {
+            let _ = PowerController::sync_auto_power();
+        }
+
+        let is_ac = PowerController::is_ac_online();
+        let initial_level = PowerController::detect_current_dial_level().unwrap_or(if is_ac { 10 } else { 1 });
+        let initial_name = DIAL_CONFIGS.get((initial_level.saturating_sub(1)) as usize)
+            .map(|c| c.name.to_string())
+            .unwrap_or_else(|| "Custom".to_string());
+
         let mut tray = Self {
-            ac_online: false,
+            ac_online: is_ac,
             battery_percent: 50,
             fan_is_turbo: false,
-            dial_level: Some(5),
-            dial_name: "Eco Default".to_string(),
-            power_policy: "auto".to_string(),
+            dial_level: Some(initial_level),
+            dial_name: initial_name,
+            power_policy: PowerController::get_power_policy(),
             est_watts: "~ 5.0W".to_string(),
             discharge_watts: 0.0,
             est_time_str: "Calculating...".to_string(),
@@ -60,9 +75,6 @@ impl OpTray {
             is_d3cold: true,
             active_gpu_apps: 0,
         };
-        // Enforce user saved hardware privacy and PCIe policies on startup
-        let _ = SensorController::enforce_saved_policies();
-        let _ = PcieController::enforce_saved_policies();
         tray.update_power_state();
         tray
     }
@@ -106,14 +118,9 @@ impl OpTray {
         let override_setting = DisplayController::get_override_setting();
         let power_policy = PowerController::get_power_policy();
 
-        // Auto-sync power dial when AC transitions and power_policy is "auto" (Level 10 on AC / Level 1 on Battery)
-        if power_policy == "auto" && self.ac_online != pwr.ac_online {
-            let _ = PowerController::set_power_policy("auto");
-        }
-
-        // Auto-sync display refresh rate when AC transitions and override is "auto"
-        if override_setting == "auto" && self.ac_online != pwr.ac_online {
-            let _ = DisplayController::set_refresh_rate("auto");
+        // Auto-sync power dial and display unconditionally when power_policy is "auto" (Level 10 on AC / Level 1 on Battery)
+        if power_policy == "auto" {
+            let _ = PowerController::resolve_and_sync_power(true);
         }
 
         let changed = self.ac_online != pwr.ac_online

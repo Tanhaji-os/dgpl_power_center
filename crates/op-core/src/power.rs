@@ -291,36 +291,68 @@ impl PowerController {
             .unwrap_or(0)
     }
 
-    /// Determine power dial level from authoritative persisted state with hardware fallback
-    pub fn detect_current_dial_level() -> Option<u8> {
-        // 1. Authoritative check: read persisted user commanded level
-        let persisted_level = power_mode_paths()
+    /// Authoritative common function to resolve power source, active policy, and target dial level.
+    /// This is the Single Source of Truth (SSOT) used across CLI, GUI, Tray, and Daemon.
+    /// In "auto" policy:
+    ///   - AC Online: Target Level = 10 (AC Max Unleashed), Display = 60 Hz
+    ///   - Battery:   Target Level = 1 (Ultra-Eco), Display = 40 Hz
+    /// In "manual" policy:
+    ///   - Target Level = user persisted dial level (1..=10), Display = user setting
+    ///
+    /// When enforce_hardware is true, it synchronously validates and writes cpufreq scaling_max_freq,
+    /// EPP registers, display refresh rates, and sensor policies to match physical truth.
+    pub fn resolve_and_sync_power(enforce_hardware: bool) -> (bool, String, u8) {
+        let is_ac = Self::is_ac_online();
+        let policy = Self::get_power_policy();
+
+        let target_level = if policy == "auto" {
+            if is_ac { 10 } else { 1 }
+        } else {
+            Self::read_persisted_dial_level().unwrap_or(if is_ac { 10 } else { 5 })
+        };
+
+        if enforce_hardware {
+            let current_persisted = Self::read_persisted_dial_level();
+            let needs_hw_apply = current_persisted != Some(target_level);
+
+            if needs_hw_apply {
+                let _ = Self::apply_dial_hardware(target_level);
+            }
+
+            // Sync display refresh rate if display policy is auto
+            if crate::display::DisplayController::get_override_setting() == "auto" {
+                let target_hz = if is_ac { "60" } else { "40" };
+                if crate::display::DisplayController::get_refresh_rate() != target_hz {
+                    let _ = crate::display::DisplayController::set_refresh_rate("auto");
+                }
+            }
+        }
+
+        (is_ac, policy, target_level)
+    }
+
+    /// Synchronize auto power policy state (convenience SSOT wrapper)
+    pub fn sync_auto_power() -> Result<u8, String> {
+        let (_is_ac, _policy, level) = Self::resolve_and_sync_power(true);
+        Ok(level)
+    }
+
+    /// Read raw user commanded level from persisted paths without auto-policy override
+    pub fn read_persisted_dial_level() -> Option<u8> {
+        power_mode_paths()
             .iter()
             .find_map(|p| {
                 fs::read_to_string(p)
                     .ok()
                     .and_then(|s| s.trim().parse::<u8>().ok())
                     .filter(|&l| (1..=10).contains(&l))
-            });
+            })
+    }
 
-        if let Some(lvl) = persisted_level {
-            return Some(lvl);
-        }
-
-        // 2. Hardware fallback when no persisted state exists (e.g. cold boot)
-        let max_khz = fs::read_to_string("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq")
-            .or_else(|_| fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"))
-            .ok()?
-            .trim()
-            .parse::<u32>()
-            .ok()?;
-
-        let profile = crate::hardware::HardwareProber::get_or_probe();
-        let closest_idx = (0..10).min_by_key(|&i| {
-            (profile.dial_frequencies_khz[i] as i64 - max_khz as i64).abs()
-        }).unwrap_or(4);
-
-        Some((closest_idx + 1) as u8)
+    /// Determine power dial level from authoritative persisted state with hardware fallback
+    pub fn detect_current_dial_level() -> Option<u8> {
+        let (_is_ac, _policy, level) = Self::resolve_and_sync_power(false);
+        Some(level)
     }
 
     /// Read full power status
@@ -414,9 +446,7 @@ impl PowerController {
         }
 
         if p == "auto" {
-            let is_ac = Self::is_ac_online();
-            let target_level = if is_ac { 10 } else { 1 };
-            Self::apply_dial_hardware(target_level)?;
+            let _ = Self::sync_auto_power()?;
         }
         Ok(())
     }
