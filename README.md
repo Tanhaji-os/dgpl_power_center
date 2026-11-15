@@ -1,4 +1,4 @@
-# 🚀 op_llm_run: Workstation Power Center & Local LLM Optimization Stack
+# ⚡ DGPL Power Center: Workstation Hardware Control Plane & Energy Management Stack
 <!-- Canonical Engineering SSOT for Linux Battery Optimization, Fan Control & Workstation Performance -->
 
 An engineered, high-performance native Rust power management control center, thermal supervisor, and local LLM execution engine optimized for consumer hybrid laptops (**AMD Ryzen 5 7535HS + NVIDIA GeForce RTX 2050 Mobile**) with zero cloud dependencies. 
