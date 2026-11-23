@@ -99,7 +99,20 @@ fn gpu_status_color(is_d3: bool, ac_online: bool) -> Color {
 }
 
 pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {
-    let app = AppWindow::new()?;
+    let app = match AppWindow::new() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("⚠️ Slint backend init error ({:?}). Attempting X11 fallback...", e);
+            std::env::remove_var("WAYLAND_DISPLAY");
+            match AppWindow::new() {
+                Ok(a) => a,
+                Err(e2) => {
+                    eprintln!("❌ Failed to initialize Slint UI backend (headless or display server unavailable): {:?}", e2);
+                    return Err(Box::new(e2));
+                }
+            }
+        }
+    };
 
     // Helper to refresh live telemetry into Slint properties
     let update_ui = {

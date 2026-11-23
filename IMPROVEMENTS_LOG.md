@@ -1,6 +1,26 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-23] Workstation Cockpit v3.9: Root Workspace Cargo Resolution, Display Fallback Resilience, PipeWire dump Optimization & Dynamic User Environments
+- **Incident Analysis & Problems Solved**:
+  1. **Root Workspace Cargo Manifest & Unified Build System (`Cargo.toml`, `Makefile`)**:
+     - *Issue*: Sub-crates in `crates/` referenced workspace inheritance, but the monorepo root lacked a workspace `Cargo.toml`, blocking top-level `cargo check`, `cargo test`, and `cargo build`.
+     - *Resolution*: Created root `Cargo.toml` with `members = ["crates/*"]` and shared workspace metadata. Synchronized `Cargo.lock` and updated `Makefile` to invoke native workspace commands.
+  2. **Wayland Socket Verification & GUI Display Fallback (`crates/op-core/src/display.rs`, `crates/op-gui/src/lib.rs`)**:
+     - *Issue*: Services crashed when Wayland or X11 displays were not explicitly initialized, or when `WAYLAND_DISPLAY` was set without a matching socket in `XDG_RUNTIME_DIR`.
+     - *Resolution*: Hardened `DisplayController::configure_env` to verify that the socket file (`$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY` or `wayland-0`) physically exists before exporting `WAYLAND_DISPLAY`. In `op-gui`, wrapped Slint `AppWindow::new()` to gracefully handle display initialization errors with X11 fallback rather than panicking.
+  3. **Tray Daemon SNI Backoff Loop (`crates/op-tray/src/lib.rs`)**:
+     - *Issue*: Tray daemon failed on startup if the StatusNotifierItem (SNI) desktop panel was still initializing.
+     - *Resolution*: Implemented a 10-attempt backoff retry loop for `OpTray::new().assume_sni_available(true).spawn()`, allowing tray services to smoothly attach as desktop components appear.
+  4. **Single-Pass PipeWire Stream Inspection (`crates/op-core/src/hibernation.rs`)**:
+     - *Issue*: Nested line-by-line CLI parsing that repeatedly called `pw-cli info` spawned dozens of subprocesses per audio stream, causing high process churn and potential latency spikes.
+     - *Resolution*: Replaced nested subcommands with a single-pass `pw-dump` JSON parser that inspects active node properties atomically in a single pass.
+  5. **Dynamic User Home & Path Resolution**:
+     - *Issue*: Static `/home/vikas` paths in D-Bus thaw scripts and run scripts broke portability for non-default usernames.
+     - *Resolution*: Updated `crates/op-tray/src/dbus_thaw.rs` to dynamically query user home via `libc::getpwuid(libc::getuid())`. Standardized orchestrator and benchmark scripts to use `${HOME:-/tmp}` and Python `Path.home()`.
+
+---
+
 ## [2026-11-05] Workstation Cockpit v3.8: Minimize-Driven Deep Sleep Freezing, Multi-Window Awareness & Zero-Latency Auto-Thaw
 - **Minimize-Driven Freezing Law (`crates/op-core/src/hibernation.rs`)**:
   - Completely eradicated CPU-idle freezing of open/visible GUI applications. Applications are NEVER frozen while open, floating, visible, or unminimized on screen.

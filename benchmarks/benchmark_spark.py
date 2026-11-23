@@ -203,6 +203,9 @@ if __name__ == "__main__":
     mode = sys.argv[2] if len(sys.argv) > 2 else "auto"
     summary = run_benchmark(model, endpoint_type=mode)
     safe_name = model.replace('/', '_').replace(':', '_')
-    with open(f"/home/vikas/Desktop/{safe_name}_benchmark.json", "w") as f:
+    from pathlib import Path
+    desktop_dir = Path.home() / "Desktop"
+    desktop_dir.mkdir(parents=True, exist_ok=True)
+    with open(desktop_dir / f"{safe_name}_benchmark.json", "w") as f:
         json.dump(summary, f, indent=2)
 

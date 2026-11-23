@@ -161,11 +161,24 @@ pub fn run_tray_daemon() -> Result<(), Box<dyn std::error::Error>> {
     // Start OpThaw D-Bus server for instant KWin focus auto-unfreeze (<0.1ms)
     dbus_thaw::start_thaw_dbus_server();
 
-    let tray = OpTray::new();
-    let handle = tray
-        .assume_sni_available(true)
-        .spawn()
-        .map_err(|e| format!("Failed to spawn StatusNotifierItem tray: {}", e))?;
+    let mut handle_opt = None;
+    for attempt in 1..=10 {
+        let tray = OpTray::new();
+        match tray.assume_sni_available(true).spawn() {
+            Ok(h) => {
+                handle_opt = Some(h);
+                break;
+            }
+            Err(e) => {
+                if attempt == 10 {
+                    return Err(format!("Failed to spawn StatusNotifierItem tray after 10 attempts: {}", e).into());
+                }
+                eprintln!("⚠️ Desktop StatusNotifierWatcher not ready yet (attempt {}/10). Retrying in 1.5s...", attempt);
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
+        }
+    }
+    let handle = handle_opt.unwrap();
 
     println!("✅ OP Tray Daemon active on D-Bus (Linux Netlink & eventfd watchers, 0.0% idle CPU)...");
 

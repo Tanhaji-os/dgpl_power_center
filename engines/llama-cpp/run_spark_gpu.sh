@@ -5,7 +5,7 @@
 # ==============================================================================
 set -e
 
-MODEL_PATH="${1:-/home/vikas/Desktop/Spark-X2.5-4B-Q4_K_M.gguf}"
+MODEL_PATH="${1:-${HOME:-/tmp}/Desktop/Spark-X2.5-4B-Q4_K_M.gguf}"
 
 if [ ! -f "$MODEL_PATH" ]; then
   echo "❌ Model file not found at: $MODEL_PATH"

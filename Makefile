@@ -10,19 +10,19 @@ CRATES_DIR := crates
 all: build-release
 
 build:
-	$(CARGO) build --manifest-path $(CRATES_DIR)/Cargo.toml
+	$(CARGO) build
 
 build-release:
-	$(CARGO) build --release --manifest-path $(CRATES_DIR)/Cargo.toml
+	$(CARGO) build --release
 
 check:
-	$(CARGO) check --manifest-path $(CRATES_DIR)/Cargo.toml
+	$(CARGO) check
 
 test:
-	$(CARGO) test --manifest-path $(CRATES_DIR)/Cargo.toml -- --test-threads=1
+	$(CARGO) test -- --test-threads=1
 
 test-verbose:
-	$(CARGO) test --manifest-path $(CRATES_DIR)/Cargo.toml -- --nocapture --test-threads=1
+	$(CARGO) test -- --nocapture --test-threads=1
 
 install:
 	./install.sh
@@ -37,7 +37,7 @@ uninstall:
 	./install.sh --uninstall
 
 clean:
-	$(CARGO) clean --manifest-path $(CRATES_DIR)/Cargo.toml
+	$(CARGO) clean
 
 help:
 	@echo "Available targets:"

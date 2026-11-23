@@ -29,22 +29,20 @@ impl DisplayController {
     pub fn configure_env(cmd: &mut Command) {
         let rt = crate::get_runtime_dir();
 
-        // 1. Wayland display detection
+        // 1. Wayland display detection: verify socket actually exists on disk
         if let Ok(w) = std::env::var("WAYLAND_DISPLAY") {
-            cmd.env("WAYLAND_DISPLAY", w);
-        } else {
-            let mut detected = "wayland-0".to_string();
-            if let Ok(entries) = fs::read_dir(&rt) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    let name_str = name.to_string_lossy();
-                    if name_str.starts_with("wayland-") && !name_str.ends_with(".lock") {
-                        detected = name_str.to_string();
-                        break;
-                    }
+            if !w.contains('{') && rt.join(&w).exists() {
+                cmd.env("WAYLAND_DISPLAY", w);
+            }
+        } else if let Ok(entries) = fs::read_dir(&rt) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("wayland-") && !name_str.ends_with(".lock") {
+                    cmd.env("WAYLAND_DISPLAY", name_str.to_string());
+                    break;
                 }
             }
-            cmd.env("WAYLAND_DISPLAY", detected);
         }
 
         // 2. X11 display detection fallback

@@ -208,37 +208,57 @@ impl HibernationController {
 
         let mut active_pids = HashSet::new();
 
-        // Query PipeWire stream nodes via pw-cli
-        if let Ok(output) = Command::new("pw-cli").args(["ls", "Node"]).output() {
+        // Fast single-pass PipeWire stream nodes query via pw-dump JSON inspection
+        // Eliminates inner-loop subprocess executions, preventing CPU spikes and PipeWire control socket contention
+        let mut cmd = Command::new("pw-dump");
+        crate::DisplayController::configure_env(&mut cmd);
+        if let Ok(output) = cmd.output() {
             if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let mut is_audio_output = false;
-                let mut current_client_id: Option<u32> = None;
-
-                for line in stdout.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("id ") {
-                        is_audio_output = false;
-                        current_client_id = None;
-                    } else if trimmed.contains("media.class = \"Stream/Output/Audio\"") {
-                        is_audio_output = true;
-                    } else if trimmed.starts_with("client.id = \"") {
-                        if let Some(id_str) = trimmed.strip_prefix("client.id = \"").and_then(|s| s.strip_suffix("\"")) {
-                            current_client_id = id_str.parse().ok();
+                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+                    if let Some(items) = json.as_array() {
+                        let mut client_pids: HashMap<u64, u32> = HashMap::new();
+                        // Pass 1: Index PipeWire Client objects (client.id -> PID)
+                        for item in items {
+                            if item["type"].as_str() == Some("PipeWire:Interface:Client") {
+                                let cid = item["id"].as_u64().unwrap_or(0);
+                                if cid > 0 {
+                                    let props = &item["info"]["props"];
+                                    let pid = props["application.process.id"]
+                                        .as_u64()
+                                        .or_else(|| props["pipewire.sec.pid"].as_u64())
+                                        .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse().ok()))
+                                        .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse().ok()))
+                                        .unwrap_or(0) as u32;
+                                    if pid > 0 {
+                                        client_pids.insert(cid, pid);
+                                    }
+                                }
+                            }
                         }
-                    }
+                        // Pass 2: Inspect active audio output stream nodes
+                        for item in items {
+                            if item["type"].as_str() == Some("PipeWire:Interface:Node") {
+                                let props = &item["info"]["props"];
+                                if props["media.class"].as_str() == Some("Stream/Output/Audio") {
+                                    let state = item["info"]["state"].as_str().unwrap_or("");
+                                    if state != "unlinked" && state != "error" {
+                                        let pid = props["application.process.id"]
+                                            .as_u64()
+                                            .or_else(|| props["pipewire.sec.pid"].as_u64())
+                                            .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse().ok()))
+                                            .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse().ok()))
+                                            .map(|p| p as u32)
+                                            .filter(|&p| p > 0)
+                                            .or_else(|| {
+                                                let cid = props["client.id"]
+                                                    .as_u64()
+                                                    .or_else(|| props["client.id"].as_str().and_then(|s| s.parse().ok()))
+                                                    .unwrap_or(0);
+                                                client_pids.get(&cid).copied()
+                                            });
 
-                    if is_audio_output && current_client_id.is_some() {
-                        if let Some(cid) = current_client_id {
-                            // Resolve client PID via pw-cli info
-                            if let Ok(cinfo) = Command::new("pw-cli").args(["info", &cid.to_string()]).output() {
-                                let ctext = String::from_utf8_lossy(&cinfo.stdout);
-                                for cline in ctext.lines() {
-                                    if cline.trim().starts_with("pipewire.sec.pid = \"") {
-                                        if let Some(pid_str) = cline.trim().strip_prefix("pipewire.sec.pid = \"").and_then(|s| s.strip_suffix("\"")) {
-                                            if let Ok(pid) = pid_str.parse::<u32>() {
-                                                active_pids.insert(pid);
-                                            }
+                                        if let Some(p) = pid {
+                                            active_pids.insert(p);
                                         }
                                     }
                                 }

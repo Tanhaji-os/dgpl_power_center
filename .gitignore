@@ -10,6 +10,9 @@ node_modules/
 .hermes/
 .hermes_workspace/
 
+# Local agent configurations
+AGENTS.md
+
 # Rust build artifacts
 target/
 crates/target/

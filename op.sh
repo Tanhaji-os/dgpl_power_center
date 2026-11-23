@@ -206,7 +206,8 @@ case "$COMMAND" in
         echo -e "${BOLD}Fast Power & Resume Capabilities:${NC}"
         echo -e "  • Available Sleep States : $(cat /sys/power/state 2>/dev/null || echo 'N/A')"
         echo -e "  • Active NVMe Swap       : $(swapon --show 2>/dev/null | grep nvme0n1p1 || echo 'Not mounted')"
-        echo -e "  • SDDM Autologin         : $(grep -q 'Session=plasma.desktop' /etc/sddm.conf.d/autologin.conf 2>/dev/null && echo 'Active (vikas -> plasma)' || echo 'Disabled')"
+        autologin_user=$(grep -E '^User=' /etc/sddm.conf.d/autologin.conf 2>/dev/null | cut -d'=' -f2)
+        echo -e "  • SDDM Autologin         : $(grep -q 'Session=plasma.desktop' /etc/sddm.conf.d/autologin.conf 2>/dev/null && echo "Active (${autologin_user:-user} -> plasma)" || echo 'Disabled')"
         echo -e "  • NVIDIA Power Services  : $(systemctl is-enabled nvidia-suspend 2>/dev/null || echo 'disabled')"
         echo -e "${BOLD}${CYAN}===================================================================${NC}"
         ;;

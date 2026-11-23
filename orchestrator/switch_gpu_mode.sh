@@ -54,7 +54,7 @@ case "$choice" in
       --cpuset-cpus="0-7" \
       --memory="1g" \
       -p 8085:8080 \
-      -v /home/vikas/Desktop:/models:ro \
+      -v "${HOME:-/tmp}/Desktop":/models:ro \
       ghcr.io/ggml-org/llama.cpp:server-cuda \
       -m /models/Spark-X2.5-4B-Q4_K_M.gguf \
       --host 0.0.0.0 \

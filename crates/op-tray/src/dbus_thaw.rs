@@ -37,7 +37,16 @@ impl OpThaw {
 }
 
 pub fn ensure_kwin_script_installed() {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/vikas".to_string());
+    let home = std::env::var("HOME").unwrap_or_else(|_| {
+        let uid = unsafe { libc::getuid() };
+        let pw = unsafe { libc::getpwuid(uid) };
+        if !pw.is_null() {
+            let dir = unsafe { std::ffi::CStr::from_ptr((*pw).pw_dir) };
+            dir.to_string_lossy().to_string()
+        } else {
+            "/tmp".to_string()
+        }
+    });
     let script_dir = std::path::PathBuf::from(&home).join(".local/share/kwin/scripts/op-focus-thaw/contents/code");
     let script_file = script_dir.join("main.js");
     let meta_file = std::path::PathBuf::from(&home).join(".local/share/kwin/scripts/op-focus-thaw/metadata.json");

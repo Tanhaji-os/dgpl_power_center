@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/op-core",
+    "crates/op-tui",
+    "crates/op-tune",
+    "crates/op-engine",
+    "crates/op-tray",
+    "crates/op-gui",
+    "crates/op-cli",
+]
