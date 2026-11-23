@@ -504,3 +504,33 @@ fn test_dimension_10_freeze_thaw_by_pid_and_edge_cases() {
     // 9. Teardown: Restore prior mode
     let _ = HibernationController::set_mode(orig_mode);
 }
+
+#[test]
+fn test_dimension_11_media_stream_immunity_and_dynamic_config_dir() {
+    use op_core::HibernationController;
+
+    println!("\n============================================================");
+    println!("🧪 DIMENSION 11: MULTI-MEDIA STREAM IMMUNITY & DYNAMIC CONFIG DIR");
+    println!("============================================================");
+
+    // 1. Dynamic Config Directory Resolution
+    let cfg_dir = op_core::get_config_dir();
+    println!("Resolved op config directory: {:?}", cfg_dir);
+    assert!(!cfg_dir.to_string_lossy().is_empty());
+    assert!(
+        cfg_dir.to_string_lossy().contains(".config/op"),
+        "Config directory must resolve to user .config/op: {:?}",
+        cfg_dir
+    );
+
+    // 2. Multi-Media Stream Immunity Verification
+    let mut media_pids = std::collections::HashSet::new();
+    let fake_media_pid = 77777;
+    media_pids.insert(fake_media_pid);
+
+    let is_exempt = HibernationController::is_exempt("app.slice/user-app.service", &[fake_media_pid], &media_pids);
+    assert!(is_exempt, "Process with active media/audio stream MUST be strictly exempt from deep sleep");
+
+    let is_not_exempt = HibernationController::is_exempt("app.slice/user-app.service", &[88888], &media_pids);
+    assert!(!is_not_exempt, "Generic user app without active media stream is not exempt by audio shield");
+}

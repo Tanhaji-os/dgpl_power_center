@@ -41,10 +41,27 @@ pub fn get_runtime_dir() -> PathBuf {
 /// Dynamic config directory resolution adhering to XDG standards
 pub fn get_config_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(dir).join("op");
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            return p.join("op");
+        }
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".config").join("op");
+        if !home.trim().is_empty() {
+            return PathBuf::from(home).join(".config").join("op");
+        }
+    }
+    // Dynamic passwd resolution via libc::getpwuid(libc::getuid()) when running in minimal systemd daemon environments
+    unsafe {
+        let uid = libc::getuid();
+        let pw = libc::getpwuid(uid);
+        if !pw.is_null() && !(*pw).pw_dir.is_null() {
+            if let Ok(c_str) = std::ffi::CStr::from_ptr((*pw).pw_dir).to_str() {
+                if !c_str.trim().is_empty() {
+                    return PathBuf::from(c_str).join(".config").join("op");
+                }
+            }
+        }
     }
     std::env::temp_dir().join(".config").join("op")
 }

@@ -16,13 +16,13 @@ Step-by-step instructions to deploy and run `op_llm_run` on any Linux workstatio
 
 ### A. Spark-X2.5-4B (For llama.cpp CUDA Server)
 ```bash
-wget -c "https://huggingface.co/XHToken/Spark-X2.5-4B-GGUF/resolve/main/Spark-X2.5-4B-Q4_K_M.gguf" -O /home/vikas/Desktop/Spark-X2.5-4B-Q4_K_M.gguf
+wget -c "https://huggingface.co/XHToken/Spark-X2.5-4B-GGUF/resolve/main/Spark-X2.5-4B-Q4_K_M.gguf" -O "${HOME:-/tmp}/Desktop/Spark-X2.5-4B-Q4_K_M.gguf"
 ```
 
 ### B. DGPL CyberSec Mini (For Ollama Fleet)
 ```bash
 # Copy GGUF and Modelfile into Ollama container
-docker cp /home/vikas/Desktop/cybersec-gemma4-heretic-q4_k_m.gguf ollama:/root/cybersec-gemma4-heretic-q4_k_m.gguf
+docker cp "${HOME:-/tmp}/Desktop/cybersec-gemma4-heretic-q4_k_m.gguf" ollama:/root/cybersec-gemma4-heretic-q4_k_m.gguf
 docker cp /save_data/projects/op_llm_run/engines/ollama/Modelfiles/Modelfile.cybersec-mini ollama:/root/Modelfile.cybersec-mini
 
 # Register model in Ollama
@@ -35,7 +35,7 @@ docker exec ollama ollama create dgpl-cybersec-mini:latest -f /root/Modelfile.cy
 
 ```bash
 cd /save_data/projects/op_llm_run
-docker build -t hermes-spark:latest -f agents/hermes-agent/Dockerfile.debian /home/vikas/Desktop/hermes-agent
+docker build -t hermes-spark:latest -f agents/hermes-agent/Dockerfile.debian "${HOME:-/tmp}/Desktop/hermes-agent"
 ```
 
 ---

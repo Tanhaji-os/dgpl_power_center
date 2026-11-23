@@ -235,11 +235,17 @@ impl HibernationController {
                                 }
                             }
                         }
-                        // Pass 2: Inspect active audio output stream nodes
+                        // Pass 2: Inspect active media stream nodes (Audio Output, Audio Input, Video Input, ScreenCast)
                         for item in items {
                             if item["type"].as_str() == Some("PipeWire:Interface:Node") {
                                 let props = &item["info"]["props"];
-                                if props["media.class"].as_str() == Some("Stream/Output/Audio") {
+                                let media_class = props["media.class"].as_str().unwrap_or("");
+                                let is_active_media = media_class == "Stream/Output/Audio"
+                                    || media_class == "Stream/Input/Audio"
+                                    || media_class == "Stream/Input/Video"
+                                    || media_class == "Stream/Output/Video";
+
+                                if is_active_media {
                                     let state = item["info"]["state"].as_str().unwrap_or("");
                                     if state != "unlinked" && state != "error" {
                                         let pid = props["application.process.id"]

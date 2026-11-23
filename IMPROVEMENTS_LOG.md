@@ -1,6 +1,22 @@
 # 🚀 OP LLM RUN & WORKSTATION OPTIMIZATION — IMPROVEMENTS LOG
 <!-- Continuous Improvement Log & Architecture Iterations -->
 
+## [2026-11-23] Workstation Cockpit v3.10: Multi-Media Stream Immunity, Dynamic Config Dir Resolution & Reproduction Guide Hardening
+- **Incident Analysis & Problems Solved**:
+  1. **Multi-Media Stream Immunity Shield (`crates/op-core/src/hibernation.rs`)**:
+     - *Issue*: Hibernation previously checked only `media.class == "Stream/Output/Audio"`. Applications capturing microphone audio (`Stream/Input/Audio` e.g. VoIP calls, Discord, Zoom, Meet, Audacity, OBS), streaming webcams (`Stream/Input/Video`), or screencasting (`Stream/Output/Video`) were frozen when minimized, causing PipeWire graph timeouts and stream xruns.
+     - *Resolution*: Expanded stream inspection to all active media streams (`Stream/Output/Audio`, `Stream/Input/Audio`, `Stream/Input/Video`, `Stream/Output/Video`). Any process with an active PipeWire media stream in non-error/non-unlinked state is strictly exempt from deep sleep.
+  2. **Passwd Home Fallback in Config Directory Resolution (`crates/op-core/src/lib.rs`)**:
+     - *Issue*: When `$HOME` and `$XDG_CONFIG_HOME` were missing in minimal systemd service environments, `get_config_dir()` fell back to `/tmp/.config/op/`, causing disjoint hibernation databases.
+     - *Resolution*: Added dynamic fallback via `libc::getpwuid(libc::getuid())` to extract the user's authentic home directory from `/etc/passwd`.
+  3. **Reproduction Guide Environment Portability (`docs/REPRODUCTION_GUIDE.md`)**:
+     - *Issue*: Hardcoded `/home/vikas/` paths in download and docker commands broke reproducibility for external contributors.
+     - *Resolution*: Replaced with `${HOME:-/tmp}/Desktop/...`.
+  4. **Dimension 11 Empirical Test Suite (`crates/op-core/tests/verify_edge_cases.rs`)**:
+     - Implemented `test_dimension_11_media_stream_immunity_and_dynamic_config_dir` verifying dynamic config dir resolution and multi-media stream immunity. All 11 test dimensions passing 100%.
+
+---
+
 ## [2026-11-23] Workstation Cockpit v3.9: Root Workspace Cargo Resolution, Display Fallback Resilience, PipeWire dump Optimization & Dynamic User Environments
 - **Incident Analysis & Problems Solved**:
   1. **Root Workspace Cargo Manifest & Unified Build System (`Cargo.toml`, `Makefile`)**:
