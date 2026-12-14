@@ -63,26 +63,21 @@ Include the following empirical test results in the submission or cover email:
 ## 4. Upstream Patch Content
 
 ```diff
-From 4a2e57b8c30123456789abcdef0123456789abcd Mon Sep 17 00:00:00 2001
+From 44e6b5bfa546936848fce4eab4de2985ffa6764e Mon Sep 17 00:00:00 2001
 From: Vikas Kumawat <vikaskumawat012356@gmail.com>
-Date: Wed, 30 Oct 2026 17:45:00 +0530
-Subject: [PATCH] platform/x86: hp-wmi: Add HP Victus 15-fb1xxx (board 8C30) fan and profile support
+Date: Mon, 14 Dec 2026 16:31:41 +0530
+Subject: [PATCH] platform/x86: hp-wmi: Add HP Victus 15-fb1xxx (board 8C30)
+ support
 
-The HP Victus 15 Gaming Laptop (15-fb1xxx) with motherboard DMI ID 8C30
-features dual centrifugal fans (CPU and GPU) and ACPI platform profile
-switching supported by the victus_s_board_params configuration.
+The HP Victus 15 Gaming Laptop (15-fb1xxx, DMI board name 8C30) uses
+the same WMI thermal profile and dual-fan configuration as other Victus-S
+boards, but its DMI board name is missing from hp_wmi_feature_boards[].
 
-Add the DMI board name "8C30" to hp_wmi_feature_boards[] so that
-/sys/firmware/acpi/platform_profile and hwmon fan speed controls
-(fan1_input, fan2_input, pwm1, pwm2, pwm1_enable) are properly
-instantiated on this hardware.
+Add DMI board name "8C30" mapped to victus_s_board_params so ACPI
+platform_profile switching and Victus-S fan table / PWM controls are
+enabled on this hardware.
 
-Tested on HP Victus Gaming Laptop 15-fb1xxx running Linux 6.18 LTS:
-- fan1_input (CPU Fan RPM): reports live RPM values (0 to 5200+ RPM)
-- fan2_input (GPU Fan RPM): reports live RPM values (0 to 5500+ RPM)
-- pwm1 / pwm2: manual PWM speed control operational (0-255)
-- pwm1_enable: mode switching (0=max turbo, 1=manual, 2=auto) verified
-- platform_profile: low-power, balanced, performance operational
+Tested on Victus by HP Gaming Laptop 15-fb1xxx (board 8C30, BIOS F.03).
 
 Signed-off-by: Vikas Kumawat <vikaskumawat012356@gmail.com>
 ---
@@ -90,10 +85,10 @@ Signed-off-by: Vikas Kumawat <vikaskumawat012356@gmail.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/drivers/platform/x86/hp/hp-wmi.c b/drivers/platform/x86/hp/hp-wmi.c
-index 8e48d3f..4a2e57b 100644
+index a1ebd75a5..39c437f32 100644
 --- a/drivers/platform/x86/hp/hp-wmi.c
 +++ b/drivers/platform/x86/hp/hp-wmi.c
-@@ -310,6 +310,10 @@ static const struct dmi_system_id hp_wmi_feature_boards[] = {
+@@ -305,6 +305,10 @@ static const struct dmi_system_id hp_wmi_feature_boards[] __initconst = {
  		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8BD5") },
  		.driver_data = (void *)&victus_s_board_params,
  	},
@@ -105,7 +100,7 @@ index 8e48d3f..4a2e57b 100644
  		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8C76") },
  		.driver_data = (void *)&omen_v1_board_params,
 -- 
-2.47.0
+2.56.1
 ```
 
 ---
@@ -125,7 +120,7 @@ cd platform-drivers-x86
 ./scripts/get_maintainer.pl drivers/platform/x86/hp/hp-wmi.c
 ```
 Expected maintainers:
-- **Hans de Goede** <hdegoede@redhat.com> (maintainer:X86 PLATFORM DRIVERS)
+- **Hans de Goede** <hansg@kernel.org> (maintainer:X86 PLATFORM DRIVERS)
 - **Ilpo Järvinen** <ilpo.jarvinen@linux.intel.com> (maintainer:X86 PLATFORM DRIVERS)
 - **platform-driver-x86@vger.kernel.org** (open list:X86 PLATFORM DRIVERS)
 - **linux-kernel@vger.kernel.org** (open list)
@@ -133,11 +128,11 @@ Expected maintainers:
 ### Step 3: Send via `git send-email`
 ```bash
 git send-email \
-  --to="Hans de Goede <hdegoede@redhat.com>" \
+  --to="Hans de Goede <hansg@kernel.org>" \
   --to="Ilpo Järvinen <ilpo.jarvinen@linux.intel.com>" \
   --cc="platform-driver-x86@vger.kernel.org" \
   --cc="linux-kernel@vger.kernel.org" \
-  /save_data/projects/op_llm_run/drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch
+  /save_data/projects/dgpl_power_center/drivers/hp-wmi-patch/0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch
 ```
 
 ---
