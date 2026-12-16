@@ -24,8 +24,8 @@ OP is structured as a modular Rust Cargo workspace located in `crates/`:
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/vk-alto-none/op_llm_run.git
-cd op_llm_run
+git clone https://github.com/Tanhaji-os/dgpl_power_center.git
+cd dgpl_power_center
 
 # 2. Run automated test suite
 make test
@@ -109,8 +109,8 @@ make test
 - **Default Development Branch**: `save-dev`
 - **Pinned Committer Identity**:
   ```bash
-  git config user.name "cyber-bye"
-  git config user.email "vikaskumawat012356@gmail.com"
+  git config user.name "your-github-username"
+  git config user.email "support@durbhasigurukulam.com"
   ```
 - **Promotion Pipeline**: `feature branch` $\to$ `save-dev` $\to$ `dev` $\to$ `main` $\to$ `save-dev-safe`
 - **Zero Binary Clutter**: Never commit compiled binaries, `.gguf` weights, or files $>50\text{MB}$ to Git.

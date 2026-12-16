@@ -3,7 +3,7 @@
 **Target Driver**: `drivers/platform/x86/hp/hp-wmi.c`  
 **Subsystem**: `platform/x86`  
 **Patch**: `0001-platform-x86-hp-wmi-Add-HP-Victus-15-fb1xxx-board-8C.patch`  
-**Author / Committer**: Vikas Kumawat <vikas@durbhasigurukulam.com>  
+**Author / Committer**: DGPL Systems Engineering <support@durbhasigurukulam.com>  
 
 ---
 
@@ -64,7 +64,7 @@ Include the following empirical test results in the submission or cover email:
 
 ```diff
 From 70faafb67 Mon Sep 17 00:00:00 2001
-From: Vikas Kumawat <vikas@durbhasigurukulam.com>
+From: DGPL Systems Engineering <support@durbhasigurukulam.com>
 Date: Mon, 14 Dec 2026 16:55:42 +0530
 Subject: [PATCH] platform/x86: hp-wmi: Add HP Victus 15-fb1xxx (board 8C30)
  support
@@ -79,7 +79,7 @@ enabled on this hardware.
 
 Tested on Victus by HP Gaming Laptop 15-fb1xxx (board 8C30, BIOS F.03).
 
-Signed-off-by: Vikas Kumawat <vikas@durbhasigurukulam.com>
+Signed-off-by: DGPL Systems Engineering <support@durbhasigurukulam.com>
 ---
  drivers/platform/x86/hp/hp-wmi.c | 4 ++++
  1 file changed, 4 insertions(+)

@@ -279,7 +279,7 @@ MALLOC_TRIM_THRESHOLD_=131072
   - Set `GroupState-Remote-IsHidden=true` to prevent aggressive mDNS network scanning on startup.
 - **Cleaned `~/.config/dolphinrc` & Session State**:
   - Set `RememberOpenedTabs=false` and `OpenHome=true` — prevents restoring 20+ tabs (and dead FTP/media endpoints) on launch.
-  - Purged stale `/home/vikas/.config/session/dolphin_dolphin_dolphin` session dump.
+  - Purged stale `~/.config/session/dolphin_dolphin_dolphin` session dump.
   - Reset `~/.local/state/dolphinstaterc` to disable `infoDock` (Information panel) from performing blocking recursive folder/metadata calculations on startup.
   - Dropped broken `appimagethumbnail` (preventing missing `libappimage.so.1.0` crashes in `kioworker`).
   - Disabled `directorythumbnail` to eliminate blocking stat/read calls inside FUSE and heavy directory trees.
@@ -405,7 +405,7 @@ Cold boot latency reduced from **20.77s $\to$ ~6.5–7.5s (3x faster)** across t
 - **Fast Decompression**: Configured `COMPRESSION="zstd"` with `COMPRESSION_OPTIONS=(-1 -T0)`.
 
 ### 3. Systemd Userspace, Session & SDDM Auto-Login
-- **SDDM Instant Auto-Login**: Configured `/etc/sddm.conf.d/autologin.conf` (`User=vikas`, `Session=plasma.desktop`) to seamlessly bypass the password prompt on cold boot, dropping straight into the desktop environment.
+- **SDDM Instant Auto-Login**: Configured `/etc/sddm.conf.d/autologin.conf` (`User=<username>`, `Session=plasma.desktop`) to seamlessly bypass the password prompt on cold boot, dropping straight into the desktop environment.
 - **KDE Session Startup**: Configured `~/.config/ksmserverrc` (`loginMode=emptySession`) to prevent session restore storms at login.
 - **Network Wait-Online Elimination**: Disabled `NetworkManager-wait-online.service` so desktop graphical targets load immediately without waiting for Wi-Fi association.
 - **Journal Limits**: Added `/etc/systemd/journald.conf.d/00-limits.conf` (`SystemMaxUse=50M`, `SystemMaxFileSize=10M`) to eliminate early-boot journal verification stalls.
